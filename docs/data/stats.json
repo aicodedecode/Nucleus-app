@@ -1,0 +1,207 @@
+{
+ "exams": {
+  "neet": {
+   "questions": 2593,
+   "test_eligible": 2591,
+   "chapters": 77,
+   "by_subject": {
+    "Physics": [
+     694,
+     694
+    ],
+    "Chemistry": [
+     628,
+     628
+    ],
+    "Biology": [
+     1271,
+     1269
+    ]
+   },
+   "build": {
+    "source_rows": 2593,
+    "key_dropped_bonus": 1,
+    "key_dropped_conflict": 1
+   }
+  },
+  "jee-main": {
+   "questions": 18006,
+   "test_eligible": 7612,
+   "chapters": 95,
+   "by_subject": {
+    "Physics": [
+     6012,
+     2148
+    ],
+    "Chemistry": [
+     6015,
+     3679
+    ],
+    "Mathematics": [
+     5979,
+     1785
+    ]
+   },
+   "build": {
+    "source_rows": 18006,
+    "type_mcq": 14321,
+    "key_from_column": 3397,
+    "key_from_answer_section": 3571,
+    "type_int": 3630,
+    "key_from_explanation": 644,
+    "type_mcqm": 54,
+    "type_subj": 1
+   }
+  },
+  "jee-adv": {
+   "questions": 3899,
+   "test_eligible": 2025,
+   "chapters": 79,
+   "by_subject": {
+    "Physics": [
+     894,
+     503
+    ],
+    "Chemistry": [
+     1233,
+     628
+    ],
+    "Mathematics": [
+     1772,
+     894
+    ]
+   },
+   "build": {
+    "source_rows": 3899,
+    "type_fib": 36,
+    "type_mcq": 1823,
+    "key_from_explanation": 867,
+    "qtype_repaired": 1872,
+    "type_subj": 732,
+    "key_from_answer_section": 622,
+    "type_int": 700,
+    "key_from_column": 536,
+    "type_mcqm": 580,
+    "type_tf": 28
+   }
+  },
+  "cbse12": {
+   "questions": 6265,
+   "test_eligible": 2865,
+   "chapters": 57,
+   "by_subject": {
+    "Physics": [
+     1587,
+     642
+    ],
+    "Chemistry": [
+     1647,
+     811
+    ],
+    "Biology": [
+     1362,
+     667
+    ],
+    "Mathematics": [
+     1669,
+     745
+    ]
+   },
+   "build": {
+    "source_rows": 6275,
+    "type_subj": 3218,
+    "key_from_column": 2828,
+    "type_mcq": 3047,
+    "key_from_explanation": 40,
+    "type_mcqm": 10,
+    "duplicates_merged": 10
+   }
+  },
+  "cbse10": {
+   "questions": 2810,
+   "test_eligible": 19,
+   "chapters": 38,
+   "by_subject": {
+    "Science": [
+     1017,
+     18
+    ],
+    "Social Science": [
+     974,
+     1
+    ],
+    "Mathematics": [
+     819,
+     0
+    ]
+   },
+   "build": {
+    "source_rows": 2826,
+    "type_subj": 2807,
+    "key_from_answer_text": 19,
+    "type_mcq": 19,
+    "duplicates_merged": 16
+   }
+  }
+ },
+ "question_bytes": 151036974,
+ "missing_glyph_refs": 0,
+ "katex": {
+  "ok": 8676,
+  "failed": 12
+ },
+ "katex_failed_samples": [
+  [
+   "$$0.1$",
+   1
+  ],
+  [
+   "$\\Delta_o > $ pairing energy and all six electrons pair up: ",
+   1
+  ],
+  [
+   "$$4d$",
+   1
+  ],
+  [
+   "$1 = $ un, $1 = $ un, $9 = $ enn, giving un-un-enn-ium $=$",
+   1
+  ],
+  [
+   "$= $ mole fraction $\\times$",
+   1
+  ],
+  [
+   "$$2A\\xrightarrow{k}B$",
+   1
+  ],
+  [
+   "$pV = $ constant, so $V \\propto 1/p$",
+   1
+  ],
+  [
+   "$$\\ce{C(s) + 2H2(g) -> CH4(g)}$",
+   1
+  ],
+  [
+   "$$\\ce{C7H8}$",
+   1
+  ],
+  [
+   "$$\\ce{S_N1}$",
+   1
+  ],
+  [
+   "$$\\ce{PBr3}$",
+   1
+  ],
+  [
+   "$$\\ce{AgCN}$",
+   1
+  ]
+ ],
+ "images": {
+  "mirrored": 224,
+  "count": 8855
+ }
+}
