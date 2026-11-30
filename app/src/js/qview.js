@@ -1,15 +1,27 @@
 // qview.js — renders one question (practice, test or review mode) and wires its controls.
-import { html, raw, icon, esc, TYPE_LABEL, fitMath } from './ui.js';
-import { verdict, normalizeAnswer, isGradable } from './grade.js';
+import { html, raw, icon, esc } from './ui.js';
+import { verdict, normalizeAnswer } from './grade.js';
+import { kindOf, kindLabel, flagsOf, isTestable as isGradable, isMcqQ } from './kinds.js';
 
 const L = ['A', 'B', 'C', 'D'];
 
 export function metaLine(q, extra = '') {
   const bits = [];
-  if (q.yl) bits.push(html`<span>${q.yl}</span>`);
-  bits.push(html`<span>${TYPE_LABEL[q.t] || q.t}</span>`);
-  if (q.m) bits.push(html`<span>${q.m} mark${q.m === 1 ? '' : 's'}</span>`);
-  return html`<div class="qmeta">${bits.map((b, i) => (i ? html`<span class="dot" aria-hidden="true"></span>${b}` : b))}${raw(extra)}</div>`;
+  bits.push(html`<span class="chip-s">${kindLabel(kindOf(q))}</span>`);
+  const mk = q.marks ?? q.m;
+  if (mk) bits.push(html`<span class="chip-s ghost">${mk} mark${String(mk) === '1' ? '' : 's'}</span>`);
+  if (q.yl) bits.push(html`<span class="qsrc">${q.yl}</span>`);
+  return html`<div class="qmeta">${bits}${raw(extra)}</div>`;
+}
+
+const FLAG_NOTE = {
+  missing_figure: 'This question refers to a figure that is missing from the source.',
+  options_missing: 'Some options are missing from the source.',
+  bonus: 'This question was dropped (bonus) in the official answer key.',
+  key_conflict: 'The source key and its solution disagree, so this question is not auto-checked.',
+  solution_refers_elsewhere: 'The source solution refers to another question or figure.',
+  broken_image: 'A figure in this question could not be recovered from the source.',
+  truncated: 'This question appears to be cut off in the source.',
 }
 
 function keyText(q) {
@@ -112,10 +124,13 @@ export function questionHTML(q, { mode = 'practice', answer = null, checked = fa
   }
 
   const also = q.al && q.al.length ? `<p class="also">Also asked in ${esc(q.al.join(', '))}</p>` : '';
-  const noKey = mode === 'practice' && (q.t === 'mcq' || q.t === 'mcqm') && !q.k
-    ? `<p class="note">${icon('info').s}<span>The source has no verified answer key for this question. Read the solution to check your choice.</span></p>` : '';
+  const noKey = mode === 'practice' && (q.t === 'mcq' || q.t === 'mcqm') && !graded
+    ? `<p class="note">${icon('info').s}<span>${q.k ? 'The answer key for this question is not verified, so it is not auto-checked.' : 'The source has no verified answer key for this question.'} Read the solution to check your choice.</span></p>` : '';
 
-  return `<div class="qhtml qtext">${q.q}</div>${also}${body}${noKey}${fb}${self}${sol}`;
+  const flagNotes = [...new Set(flagsOf(q).map((f) => FLAG_NOTE[f]).filter(Boolean))]
+    .map((t) => `<p class="note">${icon('info').s}<span>${esc(t)}</span></p>`).join('');
+
+  return `<div class="qhtml qtext">${q.q}</div>${also}${flagNotes}${body}${noKey}${fb}${self}${sol}`;
 }
 
 /** Wire interactions. handlers: {select(letter), toggle(letter), check(), reveal(), intInput(value), self(v)} */

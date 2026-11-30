@@ -1,5 +1,7 @@
 # Nucleus Classes · PYQ Practice (PWA)
 
+> **v2 redesign (app layer):** the app now has a landing page, onboarding and profile, a Testbook-style home, a test series with an instructions screen, result analytics and a charts dashboard. Routes, storage changes and test-series rules are in `APP_V2.md`. Tests: `python3 tests/e2e.py` (130 checks across 7 phases at 390×844 and 1280×800; it serves `dist/` by itself). Screenshots: `screens/v2-*.png`. Parts of the sections below describe v1.
+
 An installable, phone-first web app for Nucleus Classes (nclive.in) students: previous-year questions by chapter, timed exam-style tests, and a progress dashboard. It is static files only, so it can go on Hostinger shared hosting (for example `app.nclive.in`). There is no login yet. All progress is saved on the device in IndexedDB, with a localStorage fallback.
 
 - Deployable build: `work/dist/`

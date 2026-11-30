@@ -21,8 +21,8 @@ export function currentExam(ix) {
 }
 
 export function examPicker(ix, selected, { name = 'exam' } = {}) {
-  return html`<div class="seg wrapx" role="radiogroup" aria-label="Exam">
-    ${ix.exams.map((e) => html`<button type="button" role="radio" class="seg-b ${e.id === selected ? 'on' : ''}" aria-checked="${e.id === selected}" data-${name}="${e.id}">${e.name}</button>`)}
+  return html`<div class="seg pills scroll-x" role="radiogroup" aria-label="Exam">
+    ${ix.exams.map((e) => html`<button type="button" role="radio" class="pill ${e.id === selected ? 'on' : ''}" aria-checked="${e.id === selected}" data-${name}="${e.id}">${e.name}</button>`)}
   </div>`;
 }
 

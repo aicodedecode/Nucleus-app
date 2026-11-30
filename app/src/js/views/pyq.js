@@ -1,11 +1,12 @@
 import * as data from '../data.js';
 import * as store from '../store.js';
 import { go } from '../nav.js';
-import { html, raw, icon, esc, $, $$, num, pct, plural, toast, fitMath, onSwipe, TYPE_LABEL } from '../ui.js';
+import { html, raw, icon, esc, $, $$, num, pct, plural, toast, fitMath, onSwipe, dialog } from '../ui.js';
+import { kindOf, kindLabel, isMcqQ, KIND_ORDER, chapterMcqCount, isTestable as isGradable } from '../kinds.js';
 import { topbar, examPicker, currentExam, loading, progressBar } from './common.js';
 import { practiceStats, acc } from '../stats.js';
 import { questionHTML, bindQuestion, metaLine } from '../qview.js';
-import { verdict, isGradable, normalizeAnswer } from '../grade.js';
+import { verdict, normalizeAnswer } from '../grade.js';
 
 // ---------------------------------------------------------------- exam chooser
 export async function pyqExamView(view, _a, ctx) {
@@ -32,42 +33,62 @@ export async function pyqChapterListView(view, [examId], ctx) {
   let subj = ctx.query.get('s') || sessionStorage.getItem(key) || ex.subjects[0].id;
   if (!ex.subjects.some((s) => s.id === subj)) subj = ex.subjects[0].id;
   let filter = '';
+  let mcqOnly = sessionStorage.getItem('pyq-mcq') === '1';
 
   const render = () => {
     sessionStorage.setItem(key, subj);
+    sessionStorage.setItem('pyq-mcq', mcqOnly ? '1' : '0');
     const st = practiceStats(examId);
     const s = ex.subjects.find((x) => x.id === subj);
     const ss = st.bySubject[examId + '/' + subj];
     const f = filter.trim().toLowerCase();
-    const chapters = s.chapters.filter((c) => !f || c.name.toLowerCase().includes(f));
+    const countOf = (c) => (mcqOnly ? chapterMcqCount(c) : c.n);
+    const all = s.chapters.filter((c) => !f || c.name.toLowerCase().includes(f));
+    const chapters = all.filter((c) => countOf(c) > 0);
+    const hidden = all.length - chapters.length;
+    const subjMcq = typeof s.mcq === 'number' ? s.mcq : s.chapters.reduce((a, c) => a + chapterMcqCount(c), 0);
     view.innerHTML = html`<div class="page">
-      ${topbar('PYQs', { actions: html`<a class="iconbtn" href="#/bookmarks" aria-label="Bookmarks">${icon('bookmark')}</a>`.s })}
+      ${topbar('Previous year questions', { actions: html`<a class="iconbtn" href="#/bookmarks" aria-label="Bookmarks">${icon('bookmark')}</a>`.s })}
       ${examPicker(ix, examId)}
       <div class="seg tabs scroll-x mt" role="tablist" aria-label="Subjects">
         ${ex.subjects.map((x) => html`<button type="button" role="tab" class="tab ${x.id === subj ? 'on' : ''}" aria-selected="${x.id === subj}" data-subj="${x.id}">${x.name}<small>${num(x.n)}</small></button>`)}
       </div>
       <div class="subhead">
-        <p class="muted small">${plural(s.chapters.length, 'chapter')} · ${num(s.n)} questions${ss ? html` · ${num(ss.solved)} attempted${acc(ss) != null ? html` · ${acc(ss)}% accuracy` : ''}` : ''}</p>
-        <label class="search"><span class="sr-only">Search chapters</span>${icon('search')}<input type="search" placeholder="Search chapters" value="${filter}" data-filter autocomplete="off"></label>
+        <div class="sh-stats">
+          <div><b>${num(mcqOnly ? subjMcq : s.n)}</b><span>${mcqOnly ? 'MCQs' : 'questions'}</span></div>
+          <div><b>${num(s.chapters.length)}</b><span>chapters</span></div>
+          <div><b>${num(ss ? ss.solved : 0)}</b><span>attempted</span></div>
+          <div><b>${ss && acc(ss) != null ? acc(ss) + '%' : '—'}</b><span>accuracy</span></div>
+        </div>
+        <div class="sh-tools">
+          <label class="search grow"><span class="sr-only">Search chapters</span>${icon('search')}<input type="search" placeholder="Search chapters" value="${filter}" data-filter autocomplete="off"></label>
+          <button type="button" class="toggle ${mcqOnly ? 'on' : ''}" role="switch" aria-checked="${mcqOnly}" data-mcqonly><span class="tg-dot" aria-hidden="true"></span>MCQ only</button>
+        </div>
       </div>
       <ul class="chlist" role="list">
         ${chapters.map((c) => {
           const cs = st.byChapter[examId + '/' + subj + '/' + c.id];
           const done = cs ? cs.solved : 0;
           const a = acc(cs);
-          return html`<li><a class="ch" href="#/pyq/${examId}/${subj}/${c.id}">
+          const n = countOf(c);
+          const p = pct(Math.min(done, c.n), c.n);
+          const status = !done ? null : done >= c.n ? ['Completed', 'ok'] : ['In progress', 'pri'];
+          return html`<li><a class="ch" href="#/pyq/${examId}/${subj}/${c.id}${mcqOnly ? '?type=mcqonly' : ''}">
             <span class="ch-t"><b>${c.name}</b>
-              <small>${num(c.n)} questions${c.y ? html` · ${c.y[0] === c.y[1] ? c.y[0] : c.y[0] + '–' + c.y[1]}` : ''}${a != null ? html` · ${a}% accuracy` : ''}</small>
-              ${progressBar(done, c.n, `${c.name}: ${pct(done, c.n)}% attempted`)}
+              <small>${num(n)} ${mcqOnly ? 'MCQs' : 'questions'}${c.y ? html` · ${c.y[0] === c.y[1] ? c.y[0] : c.y[0] + '–' + c.y[1]}` : ''}</small>
+              <span class="ch-bar">${progressBar(Math.min(done, c.n), c.n, `${c.name}: ${p}% attempted`)}<span class="ch-p">${p}%</span></span>
+              ${status ? html`<span class="ch-tags"><span class="badge ${status[1]}">${status[0]}</span>${a != null ? html`<span class="badge ${a >= 75 ? 'ok' : a >= 50 ? 'part' : 'bad'}">${a}% accuracy</span>` : ''}</span>` : ''}
             </span>
-            <span class="ch-p">${pct(done, c.n)}%</span>
+            ${icon('right')}
           </a></li>`;
         })}
       </ul>
-      ${chapters.length ? '' : html`<div class="empty sm"><p>No chapter matches “${filter}”.</p></div>`}
+      ${hidden ? html`<p class="muted small center mt">${plural(hidden, 'chapter')} with no MCQs hidden.</p>` : ''}
+      ${chapters.length ? '' : html`<div class="empty sm"><p>${f ? html`No chapter matches “${filter}”.` : 'No chapters to show.'}</p></div>`}
     </div>`.s;
     $$('[data-subj]', view).forEach((b) => (b.onclick = () => { subj = b.dataset.subj; filter = ''; render(); }));
     $$('[data-exam]', view).forEach((b) => (b.onclick = () => { store.setPref('exam', b.dataset.exam); go('pyq/' + b.dataset.exam); }));
+    $('[data-mcqonly]', view).onclick = () => { mcqOnly = !mcqOnly; render(); };
     const inp = $('[data-filter]', view);
     inp.oninput = () => {
       filter = inp.value;
@@ -93,7 +114,8 @@ function applyFilters(qs, f, examId) {
   const needle = f.q.trim().toLowerCase();
   return qs.filter((q) => {
     if (f.year && String(q.y || '') !== f.year) return false;
-    if (f.type && q.t !== f.type) return false;
+    if (f.type === 'mcqonly') { if (!isMcqQ(q)) return false; }
+    else if (f.type && kindOf(q) !== f.type) return false;
     const g = store.gid(examId, q.id);
     const at = store.getAttempt(g);
     if (f.status === 'un' && at) return false;
@@ -123,8 +145,16 @@ export async function pyqListView(view, [examId, subjId, chId], ctx) {
   const qs = await data.chapterQuestions(examId, subjId, chId);
   if (!ctx.isCurrent()) return;
   const f = getFilters(examId, subjId, chId);
+  const qt = ctx.query.get('type');
+  if (qt != null) { f.type = qt; setFilters(examId, subjId, chId, f); }
   const years = [...new Set(qs.map((q) => q.y).filter(Boolean))].sort((a, b) => b - a);
-  const types = [...new Set(qs.map((q) => q.t))];
+  const kinds = KIND_ORDER.filter((k) => qs.some((q) => kindOf(q) === k));
+  for (const q of qs) { const k = kindOf(q); if (!kinds.includes(k)) kinds.push(k); }
+  const nMcq = qs.filter(isMcqQ).length;
+  const typeChips = [['', 'All types', qs.length]];
+  if (nMcq && nMcq < qs.length) typeChips.push(['mcqonly', 'MCQ only', nMcq]);
+  if (kinds.length > 1) for (const k of kinds) typeChips.push([k, kindLabel(k), qs.filter((q) => kindOf(q) === k).length]);
+  if (f.type && !typeChips.some(([v]) => v === f.type)) f.type = '';
   const PAGE = 30;
   let shown = PAGE;
   let io = null;
@@ -133,13 +163,13 @@ export async function pyqListView(view, [examId, subjId, chId], ctx) {
     ${topbar(ch.name, { back: `#/pyq/${examId}?s=${subjId}`, sub: `${subj.name} · ${ex.name}` })}
     <div class="filters" role="search">
       <label class="search grow"><span class="sr-only">Search in this chapter</span>${icon('search')}<input type="search" placeholder="Search in this chapter" data-f="q" value="${f.q}" autocomplete="off"></label>
-      <div class="fsel">
-        <label><span class="sr-only">Year</span><select class="input sm" data-f="year"><option value="">All years</option>${years.map((y) => html`<option value="${y}" ${String(y) === f.year ? 'selected' : ''}>${y}</option>`)}</select></label>
-        ${types.length > 1 ? html`<label><span class="sr-only">Question type</span><select class="input sm" data-f="type"><option value="">All types</option>${types.map((t) => html`<option value="${t}" ${t === f.type ? 'selected' : ''}>${TYPE_LABEL[t] || t}</option>`)}</select></label>` : ''}
-      </div>
+      <label class="fsel"><span class="sr-only">Year</span><select class="input sm" data-f="year"><option value="">All years</option>${years.map((y) => html`<option value="${y}" ${String(y) === f.year ? 'selected' : ''}>${y}</option>`)}</select></label>
     </div>
+    ${typeChips.length > 1 ? html`<div class="chips scroll-x" role="radiogroup" aria-label="Question type">
+      ${typeChips.map(([v, l, n]) => html`<button type="button" role="radio" class="chip ${f.type === v ? 'on' : ''}" aria-checked="${f.type === v}" data-type="${v}">${l}<small>${num(n)}</small></button>`)}
+    </div>` : ''}
     <div class="chips scroll-x" role="radiogroup" aria-label="Status">
-      ${[['', 'All'], ['un', 'Unattempted'], ['done', 'Attempted'], ['wrong', 'Incorrect'], ['bm', 'Bookmarked']].map(([v, l]) => html`<button type="button" role="radio" class="chip ${f.status === v ? 'on' : ''}" aria-checked="${f.status === v}" data-status="${v}">${l}</button>`)}
+      ${[['', 'All'], ['un', 'Unattempted'], ['done', 'Attempted'], ['wrong', 'Incorrect'], ['bm', 'Bookmarked']].map(([v, l]) => html`<button type="button" role="radio" class="chip sub ${f.status === v ? 'on' : ''}" aria-checked="${f.status === v}" data-status="${v}">${l}</button>`)}
     </div>
     <p class="muted small" data-count aria-live="polite"></p>
     <ol class="qlist" data-list></ol>
@@ -155,7 +185,7 @@ export async function pyqListView(view, [examId, subjId, chId], ctx) {
     return html`<li><a class="qi" href="#/pyq/${examId}/${subjId}/${chId}/${i}">
       <span class="qi-n">${i + 1}</span>
       <span class="qi-b">
-        <span class="qi-meta">${q.yl ? html`<span>${q.yl}</span>` : ''}<span>${TYPE_LABEL[q.t]}</span>
+        <span class="qi-meta"><span class="chip-s">${kindLabel(kindOf(q))}</span>${q.yl ? html`<span>${q.yl}</span>` : ''}
           ${st ? html`<span class="badge ${st === 'c' || st === 'g' ? 'ok' : st === 'p' ? 'part' : 'bad'}">${STATUS_LABEL[st]}</span>` : ''}
           ${bm ? html`<span class="bm-dot" title="Bookmarked">${icon('bookmarkOn')}<span class="sr-only">Bookmarked</span></span>` : ''}
         </span>
@@ -194,6 +224,7 @@ export async function pyqListView(view, [examId, subjId, chId], ctx) {
   function syncControls() {
     for (const el of $$('[data-f]', view)) el.value = f[el.dataset.f];
     for (const b of $$('[data-status]', view)) { const on = b.dataset.status === f.status; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+    for (const b of $$('[data-type]', view)) { const on = b.dataset.type === f.type; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
   }
 
   let deb;
@@ -204,6 +235,7 @@ export async function pyqListView(view, [examId, subjId, chId], ctx) {
     });
   }
   for (const b of $$('[data-status]', view)) b.onclick = () => { f.status = b.dataset.status; shown = PAGE; setFilters(examId, subjId, chId, f); syncControls(); paint(); };
+  for (const b of $$('[data-type]', view)) b.onclick = () => { f.type = b.dataset.type; shown = PAGE; setFilters(examId, subjId, chId, f); syncControls(); paint(); };
   paint();
   ctx.setCleanup(() => { if (io) io.disconnect(); });
 }
@@ -246,10 +278,11 @@ export async function pyqQuestionView(view, [examId, subjId, chId, idxStr], ctx)
   const S = (q) => (local[q.id] ||= { draft: '', reveal: false, retry: false, pending: '' });
 
   view.innerHTML = html`<div class="page qpage">
-    ${topbar(ch.name, { back, sub: `${subj.name} · ${ex.name}`, actions: html`<button type="button" class="iconbtn" data-bm aria-pressed="false" aria-label="Bookmark">${icon('bookmark')}</button>`.s })}
-    <div class="qpos"><span data-pos></span>${list.length !== all.length ? html`<span class="muted small">Filtered list</span>` : ''}</div>
+    ${topbar(ch.name, { back, sub: `${subj.name} · ${ex.name}`, actions: html`<button type="button" class="iconbtn" data-report aria-label="Report an issue">${icon('alert')}</button><button type="button" class="iconbtn" data-bm aria-pressed="false" aria-label="Bookmark">${icon('bookmark')}</button>`.s })}
+    <div class="qpos"><span data-pos></span>${list.length !== all.length ? html`<span class="badge pri">Filtered: ${plural(list.length, 'question')}</span>` : ''}</div>
+    <div class="qprog" aria-hidden="true"><span data-prog></span></div>
     <article class="card qcard" data-q></article>
-    <nav class="qnav" aria-label="Question navigation">
+    <nav class="qnav sticky" aria-label="Question navigation">
       <button type="button" class="btn ghost" data-prev>${icon('left')}<span>Previous</span></button>
       <button type="button" class="btn ghost" data-retry hidden>${icon('rotate')}<span>Try again</span></button>
       <button type="button" class="btn primary" data-next><span>Next</span>${icon('right')}</button>
@@ -259,6 +292,8 @@ export async function pyqQuestionView(view, [examId, subjId, chId, idxStr], ctx)
 
   const qEl = $('[data-q]', view);
   const cur = () => list[i];
+  let shownId = null, shownAt = Date.now();
+  const spent = () => Math.min(900, (Date.now() - shownAt) / 1000);
 
   function render() {
     const q = cur();
@@ -272,6 +307,12 @@ export async function pyqQuestionView(view, [examId, subjId, chId, idxStr], ctx)
     else answer = at ? at.r : null;
     qEl.innerHTML = html`${metaLine(q)}${raw(questionHTML(q, { mode: 'practice', answer, checked: !!checked, reveal: st.reveal || (!graded && st.reveal), draft: st.draft }))}`.s;
     $('[data-pos]', view).textContent = `Question ${i + 1} of ${list.length}`;
+    $('[data-prog]', view).style.width = (((i + 1) / list.length) * 100).toFixed(1) + '%';
+    const rep = store.getReport(g);
+    const rb = $('[data-report]', view);
+    rb.classList.toggle('on', !!rep);
+    rb.setAttribute('aria-label', rep ? 'Issue reported. Edit report' : 'Report an issue');
+    if (shownId !== q.id) { shownId = q.id; shownAt = Date.now(); }
     $('[data-prev]', view).disabled = i === 0;
     $('[data-next]', view).disabled = i === list.length - 1;
     $('[data-retry]', view).hidden = !checked;
@@ -287,7 +328,7 @@ export async function pyqQuestionView(view, [examId, subjId, chId, idxStr], ctx)
 
   function record(q, a) {
     const v = verdict(q, a);
-    store.recordAttempt(store.gid(examId, q.id), { e: examId, s: subjId, c: chId, t: q.t }, v, a);
+    store.recordAttempt(store.gid(examId, q.id), { e: examId, s: subjId, c: chId, t: q.t, d: spent() }, v, a);
     S(q).retry = false;
     S(q).pending = '';
   }
@@ -347,6 +388,7 @@ export async function pyqQuestionView(view, [examId, subjId, chId, idxStr], ctx)
   $('[data-prev]', view).onclick = () => move(-1);
   $('[data-next]', view).onclick = () => move(1);
   $('[data-retry]', view).onclick = () => { const q = cur(); S(q).retry = true; S(q).pending = ''; S(q).reveal = false; render(); };
+  $('[data-report]', view).onclick = () => reportDialog(store.gid(examId, cur().id), { e: examId, s: subjId, c: chId }, () => render());
   $('[data-bm]', view).onclick = () => {
     const q = cur();
     const on = store.toggleBookmark(store.gid(examId, q.id), { e: examId, s: subjId, c: chId });
@@ -407,4 +449,36 @@ export async function bookmarksView(view, _a, ctx) {
     f.status = 'bm';
     setFilters(e, s, c, f);
   }));
+}
+
+// ---------------------------------------------------------------- report an issue (saved on this device)
+const REASONS = [
+  ['key', 'Answer key looks wrong'],
+  ['incomplete', 'Question or options incomplete'],
+  ['figure', 'Figure missing or unreadable'],
+  ['solution', 'Solution wrong or missing'],
+  ['math', 'Equation not displaying properly'],
+  ['other', 'Something else'],
+];
+export async function reportDialog(g, meta, after) {
+  const prev = store.getReport(g);
+  const body = html`<p class="muted small">Your report is saved on this device and included in your progress export. It will be sent to Nucleus once accounts are added.</p>
+    <fieldset class="radios"><legend class="sr-only">What is wrong?</legend>
+      ${REASONS.map(([v, l], k) => html`<label class="check"><input type="radio" name="reason" value="${v}" ${prev ? (prev.reason === v ? 'checked' : '') : k === 0 ? 'checked' : ''}><span>${l}</span></label>`)}
+    </fieldset>
+    <label class="field"><span class="lbl">Details (optional)</span><textarea class="input area" name="note" rows="3" maxlength="500" placeholder="For example: the key says B but the solution works out to C">${prev ? prev.note || '' : ''}</textarea></label>`;
+  const actions = [{ label: 'Cancel', value: 'cancel' }];
+  if (prev) actions.push({ label: 'Remove report', value: 'remove' });
+  actions.push({ label: prev ? 'Update report' : 'Save report', value: 'save', kind: 'primary' });
+  const p = dialog({ title: 'Report an issue', body, actions });
+  const d = document.querySelector('dialog.dlg:last-of-type');
+  let picked = null;
+  d.querySelector('form').addEventListener('submit', () => {
+    const r = d.querySelector('input[name="reason"]:checked');
+    picked = { reason: r ? r.value : 'other', note: d.querySelector('[name="note"]').value.trim() };
+  });
+  const v = await p;
+  if (v === 'save' && picked) { store.addReport(g, Object.assign({}, meta, picked)); toast('Report saved. Thank you.'); }
+  else if (v === 'remove') { store.removeReport(g); toast('Report removed'); }
+  if (after) after();
 }

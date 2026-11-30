@@ -7,7 +7,7 @@ const DB_NAME = 'nucleus-pyq';
 const DB_STORE = 'kv';
 const KEY = 'progress';
 const LS_KEY = 'nucleus-pyq-progress';
-const SCHEMA = 1;
+const SCHEMA = 2;
 
 let state = null;
 let saveTimer = null;
@@ -25,7 +25,9 @@ function blank() {
     active: null,   // in-progress test
     days: {},       // 'YYYY-MM-DD' -> number of questions answered that day
     last: null,     // {e,s,c,i,ts} last practised position
-    prefs: { exam: null, theme: 'system' },
+    profile: null,  // {name, cls, batch, roll, phone, city, createdAt, updatedAt}; target exam lives in prefs.exam
+    reports: {},    // gid -> {e,s,c,reason,note,ts}  issues a student reported on a question
+    prefs: { exam: null, theme: 'system', goal: 20 },
   };
 }
 
@@ -145,11 +147,12 @@ function bumpDay(n = 1) {
 export function getAttempt(g) { return state.attempts[g] || null; }
 export function allAttempts() { return state.attempts; }
 
-/** result: 'c' | 'w' | 'g' | 'm'. meta: {e,s,c,t}. answer: the student's answer. */
+/** result: 'c' | 'w' | 'p' | 'g' | 'm'. meta: {e,s,c,t,d?}. answer: the student's answer. */
 export function recordAttempt(g, meta, result, answer) {
   const prev = state.attempts[g];
   state.attempts[g] = {
     e: meta.e, s: meta.s, c: meta.c, t: meta.t,
+    d: prev && prev.d != null ? prev.d : meta.d != null ? Math.round(meta.d) : null, // seconds spent before answering (first try)
     r: result, a: answer ?? null,
     n: (prev ? prev.n : 0) + 1,
     f: prev ? prev.f : result, // first-try result, used for accuracy
@@ -181,6 +184,25 @@ export function setPref(k, v) {
   if (k === 'theme') { try { localStorage.setItem('nucleus-theme', v); } catch (e) {} }
   changed('prefs');
 }
+
+// ---------- student profile (on device in phase 1; phase 2 maps this to the logged-in account)
+export function getProfile() { return state.profile; }
+export function hasProfile() { return !!(state.profile && state.profile.name); }
+export function saveProfile(p) {
+  const now = Date.now();
+  state.profile = Object.assign({}, state.profile || { createdAt: now }, p, { updatedAt: now });
+  changed('profile');
+  return state.profile;
+}
+
+// ---------- reported issues
+export function addReport(g, r) {
+  state.reports[g] = Object.assign({ ts: Date.now() }, r);
+  changed('report');
+}
+export function getReport(g) { return state.reports[g] || null; }
+export function reports() { return state.reports; }
+export function removeReport(g) { if (state.reports[g]) { delete state.reports[g]; changed('report'); } }
 
 // ---------- tests
 export function getActiveTest() { return state.active; }
@@ -218,14 +240,18 @@ export function importData(text) {
   if (!data || typeof data !== 'object' || typeof data.attempts !== 'object' || !Array.isArray(data.tests)) {
     throw new Error('This file is not a Nucleus progress export.');
   }
+  const keepProfile = state && state.profile;
   state = migrate(data);
+  if (!state.profile && keepProfile) state.profile = keepProfile;
   changed('import');
   return flush();
 }
 export function reset() {
-  const theme = state.prefs.theme;
+  const { theme, exam, goal } = state.prefs;
+  const profile = state.profile;
   state = blank();
-  state.prefs.theme = theme;
+  Object.assign(state.prefs, { theme, exam, goal });
+  state.profile = profile;
   changed('reset');
   return flush();
 }

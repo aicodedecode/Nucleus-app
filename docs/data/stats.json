@@ -2,73 +2,77 @@
  "exams": {
   "neet": {
    "questions": 2593,
-   "test_eligible": 2591,
+   "test_eligible": 2581,
    "chapters": 77,
    "by_subject": {
     "Physics": [
      694,
-     694
+     691
     ],
     "Chemistry": [
      628,
-     628
+     626
     ],
     "Biology": [
      1271,
-     1269
+     1264
     ]
    },
    "build": {
     "source_rows": 2593,
     "key_dropped_bonus": 1,
-    "key_dropped_conflict": 1
+    "placeholder_solution_removed": 15,
+    "key_dropped_conflict": 1,
+    "key_conflict_final_line": 2
    }
   },
   "jee-main": {
    "questions": 18006,
-   "test_eligible": 7612,
+   "test_eligible": 8410,
    "chapters": 95,
    "by_subject": {
     "Physics": [
      6012,
-     2148
+     2473
     ],
     "Chemistry": [
      6015,
-     3679
+     3950
     ],
     "Mathematics": [
      5979,
-     1785
+     1987
     ]
    },
    "build": {
     "source_rows": 18006,
-    "type_mcq": 14321,
+    "type_mcq": 14322,
     "key_from_column": 3397,
+    "key_from_solution_final_line": 808,
     "key_from_answer_section": 3571,
     "type_int": 3630,
-    "key_from_explanation": 644,
-    "type_mcqm": 54,
-    "type_subj": 1
+    "key_from_explanation": 637,
+    "type_mcqm": 53,
+    "type_subj": 1,
+    "key_conflict": 1
    }
   },
   "jee-adv": {
    "questions": 3899,
-   "test_eligible": 2025,
+   "test_eligible": 2063,
    "chapters": 79,
    "by_subject": {
     "Physics": [
      894,
-     503
+     514
     ],
     "Chemistry": [
      1233,
-     628
+     647
     ],
     "Mathematics": [
      1772,
-     894
+     902
     ]
    },
    "build": {
@@ -80,6 +84,7 @@
     "type_subj": 732,
     "key_from_answer_section": 622,
     "type_int": 700,
+    "key_from_solution_final_line": 40,
     "key_from_column": 536,
     "type_mcqm": 580,
     "type_tf": 28
@@ -87,16 +92,16 @@
   },
   "cbse12": {
    "questions": 6265,
-   "test_eligible": 2865,
+   "test_eligible": 2873,
    "chapters": 57,
    "by_subject": {
     "Physics": [
      1587,
-     642
+     647
     ],
     "Chemistry": [
      1647,
-     811
+     813
     ],
     "Biology": [
      1362,
@@ -104,7 +109,7 @@
     ],
     "Mathematics": [
      1669,
-     745
+     746
     ]
    },
    "build": {
@@ -113,41 +118,47 @@
     "key_from_column": 2828,
     "type_mcq": 3047,
     "key_from_explanation": 40,
+    "key_from_solution_final_line": 8,
     "type_mcqm": 10,
     "duplicates_merged": 10
    }
   },
   "cbse10": {
-   "questions": 2810,
-   "test_eligible": 19,
+   "questions": 2801,
+   "test_eligible": 45,
    "chapters": 38,
    "by_subject": {
     "Science": [
      1017,
-     18
+     45
     ],
     "Social Science": [
      974,
-     1
+     0
     ],
     "Mathematics": [
-     819,
+     810,
      0
     ]
    },
    "build": {
     "source_rows": 2826,
-    "type_subj": 2807,
-    "key_from_answer_text": 19,
-    "type_mcq": 19,
-    "duplicates_merged": 16
+    "mcq_parsed": 48,
+    "type_mcq": 47,
+    "type_subj": 2778,
+    "key_from_answer_letter": 46,
+    "year_from_stem": 703,
+    "nav_junk_removed": 62,
+    "type_mcqm": 1,
+    "duplicates_merged": 16,
+    "dropped_unusable_missing_data": 9
    }
   }
  },
- "question_bytes": 151036974,
+ "question_bytes": 156410387,
  "missing_glyph_refs": 0,
  "katex": {
-  "ok": 8676,
+  "ok": 10042,
   "failed": 12
  },
  "katex_failed_samples": [

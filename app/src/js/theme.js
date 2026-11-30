@@ -4,5 +4,5 @@ export function applyTheme() {
   const dark = pref === 'dark' || (pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = dark ? '#141716' : '#FBFAF8';
+  if (meta) meta.content = dark ? '#0D1312' : '#F3F5F4';
 }

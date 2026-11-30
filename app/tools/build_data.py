@@ -23,7 +23,9 @@ APP = os.path.dirname(HERE)
 WORK = os.path.dirname(APP)
 DATA = os.path.join(WORK, 'data')
 sys.path.insert(0, APP)
-from keyx import extract as extract_key  # noqa: E402
+from keyx import extract as extract_key, match_final  # noqa: E402
+sys.path.insert(0, HERE)
+import audit  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(WORK, 'dist')
 OUTD = os.path.join(OUT, 'data')
@@ -356,7 +358,9 @@ def render_tex_batch(texts):
             if p.startswith('$$') and p.endswith('$$') and len(p) > 4:
                 segs.append(('m', len(jobs), p))
                 jobs.append({'tex': p[2:-2], 'display': True})
-            elif p.startswith('$') and p.endswith('$') and len(p) > 2 and not re.fullmatch(r'\$\d[\d.,]*\$', p):
+            elif re.fullmatch(r'\$\d[\d.,]*\$', p):
+                segs.append(('t', p[1:-1]))   # "$300$": a bare number needs no typesetting
+            elif p.startswith('$') and p.endswith('$') and len(p) > 2:
                 segs.append(('m', len(jobs), p))
                 jobs.append({'tex': p[1:-1], 'display': False})
             else:
@@ -518,9 +522,16 @@ def build_neet():
             yl = yl or ('NEET %d' % year if year else '')
         key = cl if cl in ('A', 'B', 'C', 'D') else None
         sol = sol or ''
+        if re.fullmatch(r'\s*\$?\d+\$?\s*', sol):   # source placeholder like "$32" instead of a solution
+            sol = ''
+            stats['neet']['placeholder_solution_removed'] += 1
         # Distrust the key where the source's own solution flags a bonus or names a different option.
+        flags = []
+        kc = None
         if key and re.search(r'\bbonus\b', sol, re.I):
+            kc = {'key': key, 'solution': 'bonus'}
             key = None
+            flags.append('bonus')
             stats['neet']['key_dropped_bonus'] += 1
         m = re.search(r'^(?:Correct\s+)?Answer\s*:?\s*\(?([A-D1-4])[\)\.]', sol.strip(), re.I)
         if key and m:
@@ -528,9 +539,20 @@ def build_neet():
             L = 'ABCD'['1234'.index(L)] if L in '1234' else L
             if L != key or re.match(r'^Answer:\s*\([A-D]\),\s*\(', sol.strip()):
                 stats['neet']['key_dropped_conflict'] += 1
+                kc = {'key': key, 'solution': L}
+                flags.append('key_conflict')
                 key = None
         rec = {'_src': (subj, chap), 'id': sid('neet', qid), 'y': year or None, 'yl': yl or (('NEET %d' % year) if year else ''),
-               't': 'mcq', 'k': key, '_img': img}
+               't': 'mcq', 'k': key, '_img': img, '_ks': 'column' if key else None, '_flags': flags}
+        if kc:
+            rec['keyConflict'] = kc
+        if key:
+            k2 = match_final(sol, [re.sub(r'\s+', ' ', o) for o in opts]) if not any('$' in o or '\\' in o for o in opts) else None
+            if k2 and k2 != key:
+                rec['keyConflict'] = {'key': key, 'solution': k2}
+                rec['k'] = None
+                flags.append('key_conflict')
+                stats['neet']['key_conflict_final_line'] += 1
         recs.append(rec)
         texts.append(qu)
         texts.extend(opts)
@@ -608,15 +630,41 @@ def build_jee():
                 sol_note = 'text'  # equations were stripped in the source text
         # key
         key = None
+        ks = None
+        flags = []
+        kc = None
         if has_opts:
             k = (correct or '').replace(',', '').replace(' ', '')
             if not re.fullmatch(r'[A-D]{1,4}', k or ''):
                 k = extract_key(expl)
                 if k:
                     st['key_from_explanation'] += 1
+                    ks = 'solution_statement'
             else:
                 st['key_from_column'] += 1
+                ks = 'column'
+                kx = extract_key(expl)
+                if kx and kx != ''.join(sorted(set(k))):
+                    kc = {'key': ''.join(sorted(set(k))), 'solution': kx}
             key = ''.join(sorted(set(k))) if k else None
+            # cross-check / recover with the solution's final line, using only fully textual options
+            txt_opts = [plain(o) if ('<svg' not in o and '<img' not in o) else None for o in opts]
+            k2 = match_final(expl, txt_opts) if all(txt_opts) else None
+            if key and k2 and len(key) == 1 and k2 != key:
+                kc = kc or {'key': key, 'solution': k2}
+            if not key and k2:
+                key, ks = k2, 'solution_final_match'
+                flags.append('fixed_key_from_solution_text')
+                st['key_from_solution_final_line'] += 1
+            if re.search(r'\bbonus\b', expl or '', re.I):
+                if key:
+                    kc = {'key': key, 'solution': 'bonus'}
+                flags.append('bonus')
+            elif kc:
+                flags.append('key_conflict')
+            if kc:
+                st['key_conflict'] += 1
+                key = None
             if qtype in (None, 'integer', 'subjective', 'fill-blanks', 't/f'):
                 qtype = 'mcqm' if key and len(key) > 1 else 'mcq'
             if qtype == 'mcq' and key and len(key) > 1:
@@ -635,11 +683,14 @@ def build_jee():
             else:
                 t = 'subj' if qtype != 'integer' else 'int'
         y = year or year_from(yl)
-        rec = {'id': sid(ex, qid), 'y': y, 'yl': (yl or '').strip(), 't': t, 'q': qhtml}
+        rec = {'id': sid(ex, qid), 'y': y, 'yl': (yl or '').strip(), 't': t, 'q': qhtml, '_flags': flags}
         if opts:
             rec['o'] = opts
         if key:
             rec['k'] = key
+            rec['_ks'] = ks or ('answer_section' if t == 'int' else None)
+        if kc:
+            rec['keyConflict'] = kc
         if ans_html and not (t == 'int' and key) and t not in ('mcq', 'mcqm'):
             rec['a'] = ans_html
         if sol_html:
@@ -677,24 +728,53 @@ def build_cbse12():
             sec = section_after(qh, 'Explanation')
             sol = sanitize(sec) if sec else ''
         key = None
+        ks = None
+        flags = []
+        kc = None
         if opts:
             k = (correct or '').strip()
             if re.fullmatch(r'[A-D]', k):
                 key = k
+                ks = 'column'
                 st['key_from_column'] += 1
+                kx = extract_key(expl)
+                if kx and kx != k:
+                    kc = {'key': k, 'solution': kx}
             else:
                 k = extract_key(expl)
                 if k:
                     key = k
+                    ks = 'solution_statement'
                     st['key_from_explanation'] += 1
+            txt_opts = [plain(o) if ('<svg' not in o and '<img' not in o) else None for o in opts]
+            k2 = match_final(expl, txt_opts) if all(txt_opts) else None
+            if key and k2 and len(key) == 1 and k2 != key:
+                kc = kc or {'key': key, 'solution': k2}
+            if not key and k2:
+                key, ks = k2, 'solution_final_match'
+                flags.append('fixed_key_from_solution_text')
+                st['key_from_solution_final_line'] += 1
+            if re.search(r'\bbonus\b', expl or '', re.I):
+                if key:
+                    kc = {'key': key, 'solution': 'bonus'}
+                flags.append('bonus')
+            elif kc:
+                flags.append('key_conflict')
+            if kc:
+                st['key_conflict'] += 1
+                key = None
             t = 'mcqm' if (qtype == 'mcqm' or (key and len(key) > 1)) else 'mcq'
         else:
             t = 'subj'
-        rec = {'id': sid('cbse12', qid), 'y': year or year_from(yl), 'yl': (yl or '').strip(), 't': t, 'q': qhtml}
+        rec = {'id': sid('cbse12', qid), 'y': year or year_from(yl), 'yl': (yl or '').strip(), 't': t, 'q': qhtml,
+               '_flags': flags}
         if opts:
             rec['o'] = opts
         if key:
             rec['k'] = key
+            rec['_ks'] = ks
+        if kc:
+            rec['keyConflict'] = kc
         if sol:
             rec['s'] = sol
         mk = re.match(r'\+?(\d+)', marks or '')
@@ -721,29 +801,31 @@ def cbse10_label(yl):
     return y, ('CBSE %d%s' % (y, suffix)) if y else yl
 
 
-def split_mcq10(qtext):
-    lines = qtext.split('\n')
-    idx = {}
-    for i, ln in enumerate(lines):
-        m = re.match(r'^\s*\(([a-d])\)\s*(.*)$', ln)
-        if m:
-            idx.setdefault(m.group(1), []).append(i)
-    if not all(L in idx for L in 'abcd'):
-        return None
-    ia, ib, ic, idd = idx['a'][-1], idx['b'][-1], idx['c'][-1], idx['d'][-1]
-    if not (ia < ib < ic < idd):
-        return None
-    stem = '\n'.join(lines[:ia]).strip()
-    def seg(a, b):
-        return re.sub(r'^\s*\([a-d]\)\s*', '', '\n'.join(lines[a:b])).strip()
-    opts = [seg(ia, ib), seg(ib, ic), seg(ic, idd), seg(idd, len(lines))]
-    if not stem or not all(opts) or any(len(o) > 300 for o in opts):
-        return None
-    return stem, opts
-
-
 def nrm(s):
     return re.sub(r'[^a-z0-9]+', '', (s or '').lower())
+
+
+C10_YEAR = re.compile(r'\((?:[^()]*?)\b((?:19|20)\d\d)(?:\s*\w{1,2})?[^()]*\)\s*\.?\s*$')
+
+
+C10_NAV = re.compile(r'(?mi)^\s*(?:CBSE Class 10 [\w ]+ – More Resources|NCERT Solutions for Class|NCERT Exemplar Class|'
+                     r'CBSE Class 10 Previous Year|Class 10 [\w ]+ Important Questions|RD Sharma Class|Filed Under|-->|'
+                     r'Important Questions for Class \d+|advertisement\s*$|(?:Very )?Short Answer Type|Long Answer Type)')
+
+
+C10_NEXT = re.compile(r'\s*(?:\((?:19|20)\d\d\)\s*)?\bAnswer (?:the )?(?:following )?questions?\s*(?:numbers?|nos?\.?)?\s*\d+\s*(?:-|–|to|and)\s*\d+', re.I)
+
+
+def cbse10_tex_batch(texts):
+    """CBSE 10 source is plain text with inline LaTeX as \\( .. \\). Typeset it with KaTeX."""
+    prepped = []
+    for t in texts:
+        t = (t or '').replace('$', '\ue000').replace('\u00ac', '')
+        t = re.sub(r'\\\((.+?)\\\)', lambda m: '$' + m.group(1).strip() + '$', t, flags=re.S)
+        t = re.sub(r'\\\[(.+?)\\\]', lambda m: '$$' + m.group(1).strip() + '$$', t, flags=re.S)
+        prepped.append(t)
+    out = render_tex_batch(prepped)
+    return [h.replace('\ue000', '$') for h in out]
 
 
 def build_cbse10():
@@ -752,43 +834,169 @@ def build_cbse10():
     for i, (subj, name) in enumerate(c.execute('select subject, name from cbse10_chapters order by rowid')):
         order[(subj, name)] = i
     st = stats['cbse10']
+    pending = []   # (rec, subj, chap, [texts])
     for (qid, subj, chap, qu, ans, yl) in c.execute('select id, subject, chapter, question, answer, year_label from cbse10_questions'):
         st['source_rows'] += 1
-        qu = fix_txt(qu or '').strip()
-        ans = fix_txt(ans or '').strip()
+        qu = fix_txt(qu or '').replace('\r\n', '\n').strip()
+        ans = fix_txt(ans or '').replace('\r\n', '\n').strip()
         if not qu:
             st['dropped_empty_question'] += 1
             continue
+        junk = False
+        m = C10_NAV.search(ans)
+        if m:   # site navigation / the next question leaked into the answer: cut it off
+            ans = ans[:m.start()].rstrip()
+            junk = True
+        m = C10_NEXT.search(ans)
+        if m:   # "Answer question numbers 41 to 44 on the basis of …" (the next case-based passage) leaked in
+            ans = ans[:m.start()].rstrip()
+            junk = True
+        q2 = re.sub(r'(?mi)^\s*advertisement\s*$\n?', '', qu)
+        junk |= q2 != qu
+        qu = q2
         y, label = cbse10_label(yl)
-        rec = {'id': sid('cbse10', qid), 'y': y, 'yl': label, 't': 'subj'}
-        sp = split_mcq10(qu)
-        key = None
-        if sp and ans:
-            m = re.match(r'^\s*(?:Answer\s*:?\s*)?\(([a-d])\)\s*(.*)', ans, re.S)
+        if not y:
+            m = C10_YEAR.search(qu)
             if m:
-                L = m.group(1)
-                rest = m.group(2).strip().split('\n')[0]
-                opt = sp[1]['abcd'.index(L)]
-                if not rest or nrm(rest)[:24] == nrm(opt)[:24] or nrm(opt) in nrm(rest):
-                    key = L.upper()
-        if sp and key:
-            rec['t'] = 'mcq'
-            rec['q'] = text_to_html(sp[0])
-            rec['o'] = [text_to_html(o) for o in sp[1]]
-            rec['k'] = key
-            st['key_from_answer_text'] += 1
-        else:
-            rec['q'] = text_to_html(qu)
-        if ans:
-            rec['s'] = text_to_html(ans)
+                y = int(m.group(1))
+                label = 'CBSE %d' % y
+                st['year_from_stem'] += 1
+        rec = {'id': sid('cbse10', qid), 'y': y, 'yl': label, 't': 'subj', '_flags': []}
+        flags = rec['_flags']
+        if junk:
+            flags.append('fixed_html_junk')
+            st['nav_junk_removed'] += 1
+        letter, rest = audit.answer_letters(ans)
+        sp = audit.parse_text_options(qu)
+        if sp and sp['style'] not in ('la', 'ua', 'lb'):
+            sp = None
+        is_ar = bool(audit.AR_RE.search(qu))
+        stem = opts = None
+        if is_ar:
+            # Standard Assertion-Reason: keep the given options when complete, else restore the fixed four.
+            if sp and audit.options_look_real(sp['stem'], sp['opts'], True) and all(len(o) > 12 for o in sp['opts']) \
+                    and re.search(r'\bfalse\b|\btrue\b', sp['opts'][3], re.I):
+                stem, opts = sp['stem'], sp['opts']
+            else:
+                m = re.search(r'\(\s*a\s*\)\s*Both\b', qu)
+                stem = (qu[:m.start()] if m else qu).strip()
+                if re.search(r'\bReason\b', stem):
+                    opts = list(audit.AR_OPTIONS)
+                    flags.append('fixed_ar_options_restored')
+                    st['ar_options_restored'] += 1
+        elif sp and audit.options_look_real(sp['stem'], sp['opts'], letter is not None):
+            stem, opts = sp['stem'], list(sp['opts'])
+        elif sp and len(audit.SUBPART_ANS.findall(ans)) < 2 and not audit.QVERB.match(sp['opts'][0]):
+            flags.append('options_in_stem')
+        key = ks = None
+        if opts:
+            m = audit.YEAR_TAIL.search(opts[3])
+            if m:
+                opts[3] = opts[3][:m.start()].strip()
+            d, trimmed = audit.trim_option_tail(opts)
+            if trimmed:
+                opts[3] = d
+                flags.append('fixed_option_tail_trimmed')
+            opts = [re.sub(r'\s*\n\s*', ' ', o).strip() for o in opts]
+            if letter and all(ord(L) - 65 < len(opts) for L in letter):
+                first = (rest or '').strip().split('\n')[0]
+                other = [i for i, o in enumerate(opts) if nrm(o) and nrm(first) == nrm(o)]
+                if other and 'ABCD'[other[0]] not in letter:
+                    flags.append('key_conflict')
+                    rec['keyConflict'] = {'key': letter, 'solution': 'ABCD'[other[0]]}
+                    st['key_conflict'] += 1
+                else:
+                    key, ks = letter, 'answer_letter'
+                    flags.append('fixed_key_from_answer')
+            elif ans:
+                first = nrm(ans.split('\n')[0])
+                hit = [i for i, o in enumerate(opts) if nrm(o) and first == nrm(o)]
+                if len(hit) == 1:
+                    key, ks = 'ABCD'[hit[0]], 'answer_text'
+                    flags.append('fixed_key_from_answer')
+            rec['t'] = 'mcqm' if key and len(key) > 1 else 'mcq'
+            flags.append('fixed_options_parsed')
+            st['mcq_parsed'] += 1
+            if key:
+                rec['k'] = key
+                rec['_ks'] = ks
+                st['key_from_answer_' + ks.split('_')[1]] += 1
+        texts = [stem if opts else qu] + (opts or []) + [ans]
+        if any('\\(' in x or '\\[' in x for x in texts):
+            flags.append('fixed_latex_rendered')
         rec['_dedupe'] = norm_key(qu)
         st['type_' + rec['t']] += 1
+        pending.append((rec, subj, chap, texts, bool(opts)))
+    allt = [t for p in pending for t in p[3]]
+    rendered = cbse10_tex_batch(allt)
+    i = 0
+    for rec, subj, chap, texts, has_o in pending:
+        part = rendered[i:i + len(texts)]
+        i += len(texts)
+        rec['q'] = part[0]
+        if has_o:
+            rec['o'] = part[1:-1]
+        if part[-1]:
+            rec['s'] = part[-1]
         add('cbse10', subj, chap or 'Miscellaneous', rec, order=order.get((subj, chap), 999))
 
 
 # ---------------------------------------------------------------- write
 def eligible(r):
-    return bool(r.get('k')) and r['t'] in ('mcq', 'mcqm', 'int')
+    return bool(r.get('testable'))
+
+
+EXAM_MARKS = {'neet': 4, 'cbse10': None}   # fixed exam schemes where the source has no marks column
+AUDIT = {'drops': [], 'flags': []}          # filled by audit_all(); written by write_audit()
+
+
+def fix_raw_tex_options():
+    """Some JEE/CBSE 12 options are bare TeX source (no tags, e.g. '\\sec ^2\\left(...)'). Typeset them."""
+    jobs = []
+    for ex_id, subs in DB.items():
+        if ex_id not in ('jee-main', 'jee-adv', 'cbse12'):
+            continue
+        for chs in subs.values():
+            for ch in chs.values():
+                for r in ch['qs']:
+                    for i, o in enumerate(r.get('o') or []):
+                        if '<' not in o and re.search(r'\\[a-zA-Z]+', o) and audit.RAW_TEX.search(o):
+                            jobs.append((r, i, html.unescape(o)))
+    if not jobs:
+        return
+    out = render_tex_batch(['$' + t + '$' for _, _, t in jobs])
+    for (r, i, t), h in zip(jobs, out):
+        if '<code>' not in h:
+            r['o'][i] = h
+            r.setdefault('_flags', []).append('fixed_latex_rendered')
+            stats['tex_options_rendered']['ok'] += 1
+
+
+def audit_all():
+    """Classify and flag every question; drop only unusable ones (logged)."""
+    fix_raw_tex_options()
+    for ex_id, subs in DB.items():
+        for subj, chs in subs.items():
+            for slug, ch in chs.items():
+                keep = []
+                for r in ch['qs']:
+                    verdict, why = audit.finalize(r, ex_id, OUTD)
+                    if verdict == 'drop':
+                        AUDIT['drops'].append({'id': r['id'], 'exam': ex_id, 'subject': subj, 'chapter': ch['name'],
+                                               'reason': why, 'text': audit.plain(r.get('q', ''))[:160]})
+                        stats[ex_id]['dropped_' + why] += 1
+                        continue
+                    if not r.get('marks'):
+                        if EXAM_MARKS.get(ex_id):
+                            r['marks'] = EXAM_MARKS[ex_id]
+                        elif ex_id == 'cbse10' and r['isMcq']:
+                            r['marks'] = 1   # CBSE objective items carry 1 mark
+                    for k in [k for k in r if k.startswith('_')]:
+                        r.pop(k)
+                    for fl in r.get('flags', []):
+                        AUDIT['flags'].append((r['id'], ex_id, subj, ch['name'], fl))
+                    keep.append(r)
+                ch['qs'] = keep
 
 
 def sort_key(r):
@@ -802,7 +1010,7 @@ def write_all():
         if os.path.exists(p):
             shutil.rmtree(p)
     ids = set()
-    index = {'version': time.strftime('%Y%m%d%H%M'), 'exams': []}
+    index = {'version': time.strftime('%Y%m%d%H%M'), 'schema': 2, 'kinds': audit.KINDS, 'exams': []}
     total_bytes = 0
     for ex_id, short, long_ in EXAMS:
         subs = DB.get(ex_id, {})
@@ -844,17 +1052,40 @@ def write_all():
                         f.write(payload)
                     for r in chunk:
                         if eligible(r):
-                            pool.append([r['id'], si, len(so['chapters']), r.get('y') or 0, r['t'], n, r.get('m') or 0])
+                            pool.append([r['id'], si, len(so['chapters']), r.get('y') or 0, r['t'], n, r.get('m') or 0,
+                                         r['kind']])
                 years = sorted({r['y'] for r in qs if r.get('y')})
                 k = sum(1 for r in qs if eligible(r))
                 types = collections.Counter(r['t'] for r in qs)
+                kinds = collections.Counter(r['kind'] for r in qs)
+                kt = collections.Counter(r['kind'] for r in qs if r['testable'])
+                mcq = sum(1 for r in qs if r['isMcq'])
+                mcqT = sum(1 for r in qs if r['isMcq'] and r['testable'])
                 so['chapters'].append({'id': slug, 'name': ch['name'], 'n': len(qs), 'k': k, 'c': len(chunks),
-                                       'y': [years[0], years[-1]] if years else None, 't': dict(types)})
+                                       'y': [years[0], years[-1]] if years else None, 't': dict(types),
+                                       'kinds': dict(kinds), 'kt': dict(kt), 'mcq': mcq, 'mcqT': mcqT,
+                                       'flagged': sum(1 for r in qs if any(f in audit.TEST_BLOCKING for f in r.get('flags', [])))})
                 so['n'] += len(qs)
                 so['k'] += k
+                for kk, v in kinds.items():
+                    so.setdefault('kinds', collections.Counter())[kk] += v
+                for kk, v in kt.items():
+                    so.setdefault('kt', collections.Counter())[kk] += v
+                so['mcq'] = so.get('mcq', 0) + mcq
+                so['mcqT'] = so.get('mcqT', 0) + mcqT
+            so['kinds'] = dict(so.get('kinds', {}))
+            so['kt'] = dict(so.get('kt', {}))
+            so.setdefault('mcq', 0)
+            so.setdefault('mcqT', 0)
             exo['subjects'].append(so)
             exo['n'] += so['n']
             exo['k'] += so['k']
+            for key in ('kinds', 'kt'):
+                for kk, v in so[key].items():
+                    exo.setdefault(key, {}).setdefault(kk, 0)
+                    exo[key][kk] += v
+            exo['mcq'] = exo.get('mcq', 0) + so['mcq']
+            exo['mcqT'] = exo.get('mcqT', 0) + so['mcqT']
         years = sorted({p[3] for p in pool if p[3]})
         exo['years'] = [years[0], years[-1]] if years else None
         index['exams'].append(exo)
@@ -864,6 +1095,20 @@ def write_all():
     with open(os.path.join(OUTD, 'index.json'), 'w') as f:
         json.dump(index, f, ensure_ascii=False, separators=(',', ':'))
     return index, total_bytes
+
+
+def write_audit():
+    """Machine-readable audit outputs (consumed by tools/audit_report.py)."""
+    import csv
+    with open(os.path.join(WORK, 'audit_flags.csv'), 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['id', 'exam', 'subject', 'chapter', 'issue', 'severity'])
+        for qid, ex, subj, ch, fl in AUDIT['flags']:
+            w.writerow([qid, ex, subj, ch, fl, audit.ISSUES.get(fl, ('?',))[0]])
+        for d in AUDIT['drops']:
+            w.writerow([d['id'], d['exam'], d['subject'], d['chapter'], d['reason'], 'drop'])
+    with open(os.path.join(APP, '.cache', 'audit_drops.json'), 'w') as f:
+        json.dump(AUDIT['drops'], f, ensure_ascii=False, indent=1)
 
 
 def main():
@@ -876,7 +1121,9 @@ def main():
     build_cbse10(); print('cbse10 done', round(time.time() - t0))
     build_cbse12(); print('cbse12 done', round(time.time() - t0))
     build_jee(); print('jee done', round(time.time() - t0))
+    audit_all(); print('audit done', round(time.time() - t0))
     index, total = write_all()
+    write_audit()
     rep = {'exams': {}, 'question_bytes': total, 'missing_glyph_refs': sum(missing_glyphs.values()),
            'katex': dict(stats['katex']), 'katex_failed_samples': stats['katex_failed_samples'].most_common(40),
            'images': dict(stats['images'])}

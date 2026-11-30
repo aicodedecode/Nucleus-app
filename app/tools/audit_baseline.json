@@ -1,0 +1,43 @@
+{
+ "cbse10": {
+  "n": 2810,
+  "t_subj": 2791,
+  "t_mcq": 19,
+  "mcq_any": 19,
+  "testable": 19
+ },
+ "cbse12": {
+  "n": 6265,
+  "t_subj": 3211,
+  "t_mcq": 3044,
+  "mcq_any": 3054,
+  "testable": 2865,
+  "t_mcqm": 10
+ },
+ "jee-adv": {
+  "n": 3899,
+  "t_int": 700,
+  "testable": 2025,
+  "t_mcqm": 580,
+  "mcq_any": 2403,
+  "t_mcq": 1823,
+  "t_subj": 732,
+  "t_fib": 36,
+  "t_tf": 28
+ },
+ "jee-main": {
+  "n": 18006,
+  "t_mcq": 14321,
+  "mcq_any": 14375,
+  "testable": 7612,
+  "t_int": 3630,
+  "t_mcqm": 54,
+  "t_subj": 1
+ },
+ "neet": {
+  "n": 2593,
+  "t_mcq": 2593,
+  "mcq_any": 2593,
+  "testable": 2591
+ }
+}
