@@ -77,6 +77,12 @@ const P = {
   arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
   zap: '<path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12z"/>',
+  eraser: '<path d="M8.5 20H20M4.6 15.4l9.9-9.9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H8.2a2 2 0 0 1-1.4-.6l-2.2-2.2a.8.8 0 0 1 0-.8z"/><path d="m9 11 5 5"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  exit: '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  vibrate: '<rect x="7" y="3.5" width="10" height="17" rx="2"/><path d="M3 9v6M21 9v6"/>',
+  compass: '<circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
   sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
 };
 export function icon(name, cls = '') {
@@ -115,9 +121,9 @@ export function initials(name) {
   return ((w[0][0] || '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
 }
 
-// ---------- toast
+// ---------- toast (optionally with one action, e.g. Undo)
 let toastTimer;
-export function toast(msg) {
+export function toast(msg, { action = null, ms = 0 } = {}) {
   let t = $('#toast');
   if (!t) {
     t = document.createElement('div');
@@ -126,25 +132,145 @@ export function toast(msg) {
     t.setAttribute('aria-live', 'polite');
     document.body.appendChild(t);
   }
-  t.textContent = msg;
+  t.textContent = '';
+  const span = document.createElement('span');
+  span.textContent = msg;
+  t.appendChild(span);
+  t.classList.toggle('has-act', !!action);
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.onclick = () => { hideToast(); try { action.fn(); } catch (e) { console.error(e); } };
+    t.appendChild(b);
+  }
   t.classList.add('show');
+  const dur = ms || (action ? 5000 : 2600);
   t.dataset.at = String(Date.now());
+  t.dataset.ms = String(dur);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  toastTimer = setTimeout(hideToast, dur);
+}
+export function hideToast() {
+  const t = document.getElementById('toast');
+  if (t) t.classList.remove('show');
 }
 /** Hide a toast that has outlived its time (timers can be delayed while the app is in the background). */
 export function expireToast() {
   const t = document.getElementById('toast');
-  if (t && t.classList.contains('show') && Date.now() - Number(t.dataset.at || 0) > 2600) t.classList.remove('show');
+  if (t && t.classList.contains('show') && Date.now() - Number(t.dataset.at || 0) > Number(t.dataset.ms || 2600)) t.classList.remove('show');
+}
+
+// ---------- motion helpers (all honour prefers-reduced-motion)
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Count numbers up from 0 on elements marked data-cu. Only the first number in the element's text changes,
+ *  and the final text is exactly the original, so markup inside (units in <small>) is kept. */
+export function countUp(root) {
+  if (!root) return;
+  const els = [...root.querySelectorAll('[data-cu]:not(.cu-done)')];
+  if (!els.length) return;
+  if (reducedMotion()) { els.forEach((e) => e.classList.add('cu-done')); return; }
+  for (const el of els) {
+    const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node = null, m = null;
+    while (tw.nextNode()) { m = tw.currentNode.nodeValue.match(/-?\d[\d,]*(\.\d+)?/); if (m) { node = tw.currentNode; break; } }
+    const target = m ? Number(m[0].replace(/,/g, '')) : NaN;
+    if (!node || !Number.isFinite(target) || target === 0) { el.classList.add('cu-done'); continue; }
+    const text = node.nodeValue;
+    const dec = m[1] ? m[1].length - 1 : 0;
+    const fmt = (v) => text.replace(m[0], dec ? v.toFixed(dec) : (m[0].includes(',') ? Math.round(v).toLocaleString('en-IN') : String(Math.round(v))));
+    const t0 = performance.now(), dur = 450;
+    el.classList.add('cu-run');
+    const step = (now) => {
+      if (!el.isConnected) return;
+      const k = Math.min(1, (now - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      node.nodeValue = k >= 1 ? text : fmt(target * e);
+      if (k < 1) requestAnimationFrame(step);
+      else { el.classList.remove('cu-run'); el.classList.add('cu-done'); }
+    };
+    node.nodeValue = fmt(0);
+    requestAnimationFrame(step);
+  }
+}
+
+/** Slide new content in from the side it came from ('next' | 'prev'). */
+export function slideIn(el, dir) {
+  if (!el || reducedMotion()) return;
+  el.classList.remove('slide-next', 'slide-prev');
+  void el.offsetWidth;
+  el.classList.add(dir === 'prev' ? 'slide-prev' : 'slide-next');
+}
+
+/** Short vibration on answer when the device supports it and the student has not turned it off. */
+let hapticsOn = () => true;
+export function setHapticsSource(fn) { hapticsOn = fn; }
+export function haptic(kind) {
+  try {
+    if (!hapticsOn() || !navigator.vibrate) return;
+    navigator.vibrate(kind === 'ok' ? 12 : kind === 'bad' ? [16, 50, 16] : 8);
+  } catch (e) { /* not allowed before a user gesture on some browsers */ }
+}
+
+// ---------- tooltips for charts: hover, focus or tap any element with data-tip
+let tipEl = null, tipFor = null;
+function placeTip(target) {
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.id = 'tip';
+    tipEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(tipEl);
+  }
+  tipEl.textContent = target.getAttribute('data-tip');
+  tipEl.classList.add('show');
+  const r = target.getBoundingClientRect();
+  const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  let x = r.left + r.width / 2 - w / 2;
+  x = Math.max(8, Math.min(innerWidth - w - 8, x));
+  let y = r.top - h - 8;
+  if (y < 8) y = r.bottom + 8;
+  tipEl.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  tipFor = target;
+  target.classList.add('tip-on');
+}
+export function hideTip() {
+  if (tipEl) tipEl.classList.remove('show');
+  if (tipFor) tipFor.classList.remove('tip-on');
+  tipFor = null;
+}
+let tipsBound = false;
+export function bindTips() {
+  if (tipsBound) return;
+  tipsBound = true;
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const t = e.target.closest && e.target.closest('[data-tip]');
+    if (t) placeTip(t); else if (tipFor) hideTip();
+  });
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest('[data-tip]');
+    if (t) { if (tipFor === t && e.pointerType !== 'mouse') hideTip(); else placeTip(t); }
+    else if (tipFor) hideTip();
+  });
+  document.addEventListener('focusin', (e) => { const t = e.target.closest && e.target.closest('[data-tip]'); if (t) placeTip(t); else if (tipFor) hideTip(); });
+  addEventListener('scroll', () => { if (tipFor) hideTip(); }, { passive: true });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTip(); });
 }
 
 // ---------- modal dialog (uses <dialog>)
-export function dialog({ title, body, actions = [], wide = false, sheet = false }) {
-  return new Promise((resolve) => {
+const openDialogs = new Map();
+let dlgSeq = 0;
+export function dialog({ title, body, actions = [], wide = false, sheet = false, key = null }) {
+  if (key && openDialogs.has(key)) return openDialogs.get(key);
+  const p = new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'dlg' + (wide ? ' wide' : '') + (sheet ? ' sheet' : '');
+    ++dlgSeq;
+    if (title) d.setAttribute('aria-labelledby', 'dlg-t-' + dlgSeq);
     d.innerHTML = `<form method="dialog" class="dlg-in">
-      ${title ? `<h2 class="dlg-title">${esc(title)}</h2>` : ''}
+      ${title ? `<h2 class="dlg-title" id="dlg-t-${dlgSeq}">${esc(title)}</h2>` : ''}
       <div class="dlg-body">${body instanceof Raw ? body.s : body || ''}</div>
       ${actions.length ? `<div class="dlg-actions">${actions
         .map((a) => `<button class="btn ${a.kind || 'ghost'}" value="${esc(a.value)}">${esc(a.label)}</button>`)
@@ -156,17 +282,23 @@ export function dialog({ title, body, actions = [], wide = false, sheet = false 
       d.remove();
       resolve(v || null);
     });
-    d.addEventListener('click', (e) => { if (e.target === d) d.close(''); });
+    // a tap on the backdrop closes the dialog, except the second tap of a double tap that opened it
+    const openedAt = Date.now();
+    d.addEventListener('click', (e) => { if (e.target === d && Date.now() - openedAt > 400) d.close(''); });
     d.showModal();
     const first = d.querySelector('.dlg-actions .btn.primary') || d.querySelector('.dlg-actions .btn');
     if (first) first.focus();
     d._resolveWith = (v) => d.close(v);
   });
+  if (key) { openDialogs.set(key, p); p.finally(() => openDialogs.delete(key)); }
+  return p;
 }
-export function confirmDialog(title, body, okLabel = 'Confirm', danger = false) {
+/** Close every open app dialog (used when the route changes). */
+export function closeDialogs() { for (const d of document.querySelectorAll('dialog.dlg[open]')) d.close(''); }
+export function confirmDialog(title, body, okLabel = 'Confirm', danger = false, { cancelLabel = 'Cancel', key = null } = {}) {
   return dialog({
-    title, body,
-    actions: [{ label: 'Cancel', value: 'cancel' }, { label: okLabel, value: 'ok', kind: danger ? 'danger' : 'primary' }],
+    title, body, key: key || 'confirm:' + title,
+    actions: [{ label: cancelLabel, value: 'cancel' }, { label: okLabel, value: 'ok', kind: danger ? 'danger' : 'primary' }],
   }).then((v) => v === 'ok');
 }
 
@@ -178,6 +310,10 @@ export function fitMath(root) {
       if (!t.parentElement.classList.contains('tw')) {
         const w = document.createElement('div');
         w.className = 'tw';
+        // a scrollable table must be reachable by keyboard
+        w.tabIndex = 0;
+        w.setAttribute('role', 'region');
+        w.setAttribute('aria-label', 'Table, scrolls sideways');
         t.replaceWith(w);
         w.appendChild(t);
       }
@@ -198,6 +334,7 @@ export function fitMath(root) {
         svg.style.width = '100%';
       } else {
         m.classList.add('wide', 'more');
+        if (!m.hasAttribute('tabindex')) { m.tabIndex = 0; m.setAttribute('role', 'region'); m.setAttribute('aria-label', 'Equation, scrolls sideways'); }
         if (!m.dataset.sl) {
           m.dataset.sl = '1';
           m.addEventListener('scroll', () => m.classList.toggle('more', m.scrollLeft + m.clientWidth < m.scrollWidth - 2), { passive: true });
@@ -215,25 +352,40 @@ export function bindFitOnResize(getRoot) {
   addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => fitMath(getRoot()), 150); });
 }
 
-// ---------- swipe
+// ---------- swipe (with a small drag that follows the finger)
 export function onSwipe(el, { left, right }) {
-  let x0 = null, y0 = null, t0 = 0, blocked = false;
+  let x0 = null, y0 = null, t0 = 0, blocked = false, dragging = false;
+  const reset = () => { el.style.transform = ''; el.classList.remove('dragging'); dragging = false; };
   el.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) { x0 = null; return; }
     const tgt = e.target;
     blocked = !!(tgt.closest && tgt.closest('.wide, .tw, .katex-display, .md, input, textarea, .scroll-x, img'));
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
   }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (x0 == null || blocked || reducedMotion()) return;
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (!dragging && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.8) { dragging = true; el.classList.add('dragging'); }
+    if (dragging) el.style.transform = `translateX(${Math.max(-60, Math.min(60, dx * 0.35))}px)`;
+  }, { passive: true });
+  el.addEventListener('touchcancel', () => { x0 = null; reset(); }, { passive: true });
   el.addEventListener('touchend', (e) => {
-    if (x0 == null || blocked) return;
+    if (x0 == null || blocked) { reset(); return; }
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
     x0 = null;
+    reset();
     if (Date.now() - t0 > 700) return;
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) {
       if (dx < 0 && left) left();
       if (dx > 0 && right) right();
     }
   }, { passive: true });
+}
+
+/** Keyboard shortcut help (desktop). groups: [[title, [[keys, what], ...]], ...] */
+export function shortcutsDialog(groups) {
+  const body = raw(groups.map(([t, rows]) => `<h3 class="kb-h">${esc(t)}</h3><dl class="kb">${rows.map(([k, w]) => `<div><dt>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</dt><dd>${esc(w)}</dd></div>`).join('')}</dl>`).join(''));
+  return dialog({ title: 'Keyboard shortcuts', body, key: 'shortcuts', actions: [{ label: 'Close', value: 'close', kind: 'primary' }] });
 }
 
 export function shuffle(arr, rnd = Math.random) {
@@ -255,3 +407,9 @@ export function revealSelected(root) {
     if (r > sc.scrollLeft + sc.clientWidth || l < sc.scrollLeft) sc.scrollLeft = Math.max(0, l - 24);
   }
 }
+
+export const SHORTCUTS = {
+  practice: [['Practice', [['A B C D', 'Choose an option (or 1 2 3 4)'], ['→', 'Next question'], ['←', 'Previous question'], ['S', 'Show the solution'], ['B', 'Bookmark'], ['?', 'Show these shortcuts']]]],
+  runner: [['Test', [['A B C D', 'Choose an option (or 1 2 3 4)'], ['→', 'Save and next'], ['←', 'Previous question'], ['M', 'Mark for review and next'], ['?', 'Show these shortcuts']]]],
+};
+

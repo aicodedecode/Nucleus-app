@@ -90,8 +90,11 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  if (path === 'data/index.json') { event.respondWith(networkFirst(req, APP_CACHE)); return; }
-  if (path.startsWith('data/q/') || path.startsWith('data/img/') || path.startsWith('data/pool/')) {
+  if (path === 'data/index.json') {
+    event.respondWith(fetch(req, { cache: 'no-store' }).catch(async () => (await caches.match(req, { ignoreSearch: true })) || Response.error()));
+    return;
+  }
+  if (path.startsWith('data/q/') || path.startsWith('data/img/') || path.startsWith('data/pool/') || path === 'data/mjx.svg') {
     event.respondWith(cacheFirst(req, DATA_CACHE));
     return;
   }

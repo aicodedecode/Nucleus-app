@@ -1,4 +1,4 @@
-"""End-to-end test of the built app (work/dist), v2.
+"""End-to-end test of the built app (work/dist), v3.
 
 Run everything:   python3 tests/e2e.py            (from work/; serves dist/ on :8765 itself)
 Run one phase:    python3 tests/e2e.py m3         (phases share a persistent browser profile, so run them in order)
@@ -12,6 +12,8 @@ Phases
   m5  mobile: dashboard charts, home, profile edit, dark mode, export/reset/import, offline
   d1  desktop 1280x800: landing, onboarding, home, chapters, question with remote figure, tests, instructions
   d2  desktop: JEE Main mock runner with palette, result, dashboard, profile, dark mode
+  v3  navigation (tabs, back, scroll restore, deep links, not-found), undo toasts, weak-chapter drill, runner keys,
+      leave guard, double taps, theme switch mid-test, v2 storage migration, reduced motion, new-user empty states
 Fails on the first failed check and on any console error (network noise while deliberately offline excepted).
 """
 import asyncio, json, os, re, shutil, sys, time, urllib.request
@@ -83,6 +85,12 @@ async def set_progress(page, data):
 def watch(page, tag):
     page.on('console', lambda m: ERRORS.append((tag + '/' + PHASE[0], m.type, m.text)) if m.type == 'error' else None)
     page.on('pageerror', lambda e: ERRORS.append((tag + '/' + PHASE[0], 'pageerror', str(e))))
+
+
+async def settle(page):
+    """Wait for count-up numbers and draw-in animations to finish (they end at the stored value)."""
+    await page.wait_for_function("!document.querySelector('[data-cu]:not(.cu-done)')", timeout=5000)
+    await page.wait_for_timeout(120)
 
 
 async def wait_q(page):
@@ -451,7 +459,9 @@ async def m3(p):
     await shot(page, 'v2-06a-tests-mobile.png', full=False)
     await page.click('[data-test="mock:neet:1"]')
     await page.wait_for_selector('[data-agree]')
-    check(await page.locator('[data-begin]').is_disabled(), 'instructions: Start disabled until the student agrees')
+    await page.click('[data-begin]')
+    await page.wait_for_timeout(400)
+    check('#/instructions' in page.url and await page.locator('.check.need').count() == 1, 'instructions: Start without agreeing flags the checkbox and stays')
     txt = await page.locator('.instr').inner_text()
     check('180' in txt and '200 min' in txt and '720' in txt, 'instructions: 180 questions, 200 min, 720 marks')
     await shot(page, 'v2-06b-instructions-mobile.png', full=False)
@@ -539,6 +549,9 @@ async def m4(p):
     await page.click(f'[data-opt="{prog["active"]["qs"][0]["k"]}"]')
     await page.wait_for_timeout(300)
     await page.goto(BASE + '#/')
+    await page.wait_for_selector('dialog .dlg-title')
+    check('Leave this test' in await page.locator('dialog .dlg-title').inner_text() and '#/test' in page.url, 'runner: leaving a running test asks first and keeps the URL')
+    await page.click('dialog button[value="ok"]')
     await page.wait_for_selector('.home')
     check(await page.locator('text=Resume test').count() == 1, 'home: Resume test card while a test is running')
     prog = await progress(page)
@@ -549,7 +562,8 @@ async def m4(p):
     await page.goto(BASE + '#/test')
     await page.wait_for_selector('.score-card', timeout=15000)
     txt = await page.locator('.score-main').inner_text()
-    check('auto-submitted' in txt and (await page.locator('.score-big').inner_text()).replace(' ', '').startswith('4/12'), 'auto-submit on load when time already ran out')
+    sc = (await page.locator('.score-big').inner_text()).replace(' ', '')
+    check('auto-submitted' in txt and sc.startswith('4/12'), f'auto-submit on load when time already ran out ({sc})')
     await ctx.close()
 
     # auto-submit by timer (fake clock; own context)
@@ -584,6 +598,7 @@ async def m5(p):
     ctx, page = await open_ctx(p, 'mobile', MOB)
     await page.goto(BASE + '#/dash?exam=all')
     await page.wait_for_selector('.tiles')
+    await settle(page)
     tiles = await page.locator('.tile-v').all_inner_texts()
     check(int(tiles[0].replace(',', '')) >= 8 and tiles[3].strip() == '4', f'dashboard: solved and tests counts {tiles}')
     check(await page.locator('.dash .donut').count() == 1, 'dashboard: attempted donut')
@@ -799,7 +814,235 @@ async def d2(p):
     await ctx.close()
 
 
-PHASES = {'m1': m1, 'm2': m2, 'm3': m3, 'm4': m4, 'm5': m5, 'd1': d1, 'd2': d2}
+# ===================================================================================== v3
+FIX = os.path.join(WORK, 'tests', 'fixtures', 'progress-returning.json')
+
+
+async def seed(page, data):
+    await page.goto(BASE + '#/welcome')
+    await page.wait_for_selector('.landing')
+    await page.evaluate("""(d) => new Promise((res) => {
+      const r = indexedDB.open('nucleus-pyq', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => { const tx = r.result.transaction('kv', 'readwrite'); if (d) tx.objectStore('kv').put(d, 'progress'); else tx.objectStore('kv').delete('progress'); tx.oncomplete = () => res(true); };
+    })""", data)
+
+
+async def v3(p):
+    """Navigation, back behaviour, not-found, shortcuts, guards, undo, migration, theme mid-test, drills."""
+    ctx, page = await open_ctx(p, 'v3', MOB, fresh=True)
+    fx = json.load(open(FIX))
+    fx['prefs']['exam'] = 'neet'
+    fx['active'] = None
+
+    # --- returning user whose progress only exists in the old v2 localStorage format
+    old = json.loads(json.dumps(fx))
+    old['v'] = 2
+    old['prefs'].pop('haptics', None)
+    await page.goto(BASE + '#/welcome')
+    await page.wait_for_selector('.landing')
+    await page.evaluate("(d) => localStorage.setItem('nucleus-pyq-progress', JSON.stringify(d))", old)
+    await page.reload()
+    await page.wait_for_selector('.landing')
+    await page.goto(BASE + '#/')
+    await page.wait_for_selector('.home .hello h1')
+    check('Riya' in await page.locator('.hello h1').inner_text(), 'migration: v2 localStorage progress opens on home')
+    await page.goto(BASE + '#/profile')
+    await page.wait_for_selector('[data-haptics]')
+    prog = await progress(page)
+    check(prog and prog['v'] == 3 and prog['prefs'].get('haptics') is True and len(prog['tests']) == 4, 'migration: schema 3 saved with haptics default and all 4 tests kept')
+
+    # --- bottom tab bar: 5 tabs with one active
+    tabs = await page.locator('.tabbar a').all_inner_texts()
+    check([t.strip() for t in tabs] == ['Home', 'PYQs', 'Tests', 'Analytics', 'Profile'], f'tab bar: Home, PYQs, Tests, Analytics, Profile ({tabs})')
+    check((await page.locator('.tabbar a.on').inner_text()).strip() == 'Profile' and await page.locator('.tabbar a[aria-current="page"]').count() == 1, 'tab bar: active tab marked with aria-current')
+
+    # --- browser back returns to the previous screen, list scroll is restored
+    await page.goto(BASE + '#/pyq/neet?s=physics')
+    await page.wait_for_selector('.chlist .ch')
+    await page.click('.chlist a[href*="current-electricity"]')
+    await page.wait_for_selector('.qlist .qi')
+    await page.evaluate('scrollTo(0, 900)')
+    await page.wait_for_timeout(150)
+    y0 = await page.evaluate('scrollY')
+    await page.evaluate("document.querySelectorAll('.qlist .qi')[8].click()")
+    await wait_q(page)
+    check('/current-electricity/' in page.url and await page.locator('.crumbs a').count() == 2, 'question: breadcrumb shows exam and subject')
+    await page.go_back()
+    await page.wait_for_selector('.qlist .qi')
+    await page.wait_for_timeout(300)
+    y1 = await page.evaluate('scrollY')
+    check(abs(y1 - y0) < 40, f'back: question list scroll position restored ({y0} -> {y1})')
+    await page.go_back()
+    await page.wait_for_selector('.chlist .ch')
+    check('#/pyq/neet' in page.url, 'back: second Back returns to the chapter list')
+
+    # in-app back button uses history when the previous screen is the parent
+    await page.click('.chlist a[href*="current-electricity"]')
+    await page.wait_for_selector('.qlist .qi')
+    await page.click('.top [data-back]')
+    await page.wait_for_selector('.chlist .ch')
+    n_before = await page.evaluate('history.length')
+    await page.click('.chlist a[href*="current-electricity"]')
+    await page.wait_for_selector('.qlist .qi')
+    await page.click('.top [data-back]')
+    await page.wait_for_selector('.chlist .ch')
+    check(await page.evaluate('history.length') == n_before, 'back button: steps back through history instead of stacking entries')
+
+    # --- deep links and not-found
+    await page.goto(BASE + '#/pyq/neet/physics/current-electricity/3')
+    await wait_q(page)
+    check((await page.locator('[data-pos]').inner_text()).startswith('Question 4'), 'deep link: question opens directly')
+    nav = await page.evaluate("(() => { const r = document.querySelector('.qnav').getBoundingClientRect(); return [r.top, r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top]; })()")
+    check(0 < nav[0] and nav[1] <= nav[2], f'question: sticky Previous/Next bar stays on screen above the tab bar {nav}')
+    for bad, title in [('#/nope/at/all', 'Page not found'), ('#/pyq/neet/physics/no-such-chapter', 'Chapter not found'), ('#/pyq/xyz', 'Exam not found'),
+                       ('#/result/zzz', 'Result not found'), ('#/review/zzz/0', 'Solution not found')]:
+        await page.goto(BASE + bad)
+        await page.wait_for_selector('.nf h1')
+        ok = title in await page.locator('.nf h1').inner_text() and await page.locator('.nf a[href="#/"]').count() == 1
+        check(ok, f'not found: {bad} shows "{title}" with a way home')
+    await page.click('.nf a[href="#/"]')
+    await page.wait_for_selector('.home')
+    await page.goto(BASE + '#/test')
+    await page.wait_for_selector('.empty h1')
+    check('No test in progress' in await page.locator('.empty h1').inner_text(), 'deep link: #/test with no running test explains and links to tests')
+
+    # --- practice: undoable bookmark removal
+    await page.goto(BASE + '#/pyq/neet/physics/current-electricity/2')
+    await wait_q(page)
+    await page.click('[data-bm]')
+    await page.wait_for_timeout(100)
+    if await page.get_attribute('[data-bm]', 'aria-pressed') == 'false':
+        await page.click('[data-bm]')
+        await page.wait_for_timeout(100)
+    await page.click('[data-bm]')
+    await page.wait_for_selector('#toast.show .toast-act')
+    check(await page.get_attribute('[data-bm]', 'aria-pressed') == 'false', 'bookmark: removed')
+    await page.click('#toast .toast-act')
+    await page.wait_for_timeout(200)
+    check(await page.get_attribute('[data-bm]', 'aria-pressed') == 'true', 'toast: Undo restores the bookmark')
+
+    # --- dashboard: weak chapters drill, tooltips
+    await page.goto(BASE + '#/dash?exam=neet')
+    await page.wait_for_selector('.today')
+    await settle(page)
+    check(await page.locator('.today .ringc').count() == 1 and 'streak' in await page.locator('.today-s').inner_text(), 'analytics: today ring and streak')
+    await page.locator('.dash .chart.bars .hit').first.click()
+    await page.wait_for_selector('#tip.show')
+    check(':' in await page.locator('#tip').inner_text(), 'analytics: tapping a bar shows its value')
+    check(await page.locator('.weak-card .wk-list li').count() >= 1, 'analytics: weakest chapters listed')
+    await page.click('[data-drill]')
+    await page.wait_for_selector('dialog .dlg-title')
+    check('drill' in (await page.locator('dialog .dlg-title').inner_text()).lower(), 'Practise these: confirm shows the drill')
+    await page.click('dialog button[value="ok"]')
+    await page.wait_for_selector('.runner [data-q] .qtext', timeout=30000)
+    prog = await progress(page)
+    act = prog['active']
+    weak_keys = set(act['cfg']['chapters'])
+    check(act['cfg']['preset'] == 'weak' and all(f"{r['s']}/{r['c']}" in weak_keys for r in act['qs']) and all(r.get('k') for r in act['qs']), f'Practise these: drill uses only weak chapters and keyed questions ({len(act["qs"])} Qs)')
+    check(not await page.locator('.tabbar').is_visible(), 'runner: tab bar hidden inside the test')
+
+    # --- runner: keyboard, clear undo, back guard, theme change mid-test, double tap submit
+    k0 = act['qs'][0]['k']
+    await page.keyboard.press(str('ABCD'.index(k0) + 1))
+    await page.wait_for_timeout(150)
+    prog = await progress(page)
+    check(prog['active']['ans'].get('0') == k0, f'runner keys: {"ABCD".index(k0) + 1} picks option {k0}')
+    await page.click('[data-clear]')
+    await page.wait_for_selector('#toast.show .toast-act')
+    await page.click('#toast .toast-act')
+    await page.wait_for_timeout(350)
+    prog = await progress(page)
+    check(prog['active']['ans'].get('0') == k0, 'runner: Undo after Clear response puts the answer back')
+    await page.keyboard.press('m')
+    await page.wait_for_timeout(150)
+    prog = await progress(page)
+    check(prog['active']['marked'].get('0') == 1 and prog['active']['cur'] == 1, 'runner keys: M marks for review and moves on')
+    await page.keyboard.press('ArrowLeft')
+    await page.wait_for_timeout(150)
+    check((await page.locator('.run-qh h2').inner_text()).startswith('Question 1'), 'runner keys: left arrow goes back')
+    await page.go_back()
+    await page.wait_for_selector('dialog .dlg-title')
+    check('Leave this test' in await page.locator('dialog .dlg-title').inner_text() and '#/test' in page.url, 'runner: hardware Back asks before leaving')
+    await page.click('dialog button[value="cancel"]')
+    await page.wait_for_timeout(200)
+    check(await page.locator('.runner [data-q]').count() == 1 and '#/test' in page.url, 'runner: Stay keeps the test open')
+    await page.emulate_media(color_scheme='dark')
+    await page.wait_for_timeout(200)
+    check(await page.evaluate('document.documentElement.dataset.theme') == 'dark' and await page.locator('.runner [data-q] .qtext').count() == 1, 'theme: system switch to dark mid-test re-themes without losing the test')
+    await page.emulate_media(color_scheme='light')
+    await page.dblclick('[data-submit]')
+    await page.wait_for_timeout(300)
+    check(await page.locator('dialog[open]').count() == 1, 'runner: double tap on Submit opens one dialog')
+    await page.click('dialog button[value="ok"]')
+    await page.wait_for_selector('.score-card')
+    n_tests = len((await progress(page))['tests'])
+    check(n_tests == 5, f'runner: one submission saved ({n_tests} tests)')
+    await page.go_back()
+    await page.wait_for_timeout(600)
+    check('#/test' not in page.url and await page.locator('.runner').count() == 0, 'back from a result never re-opens the finished test')
+
+    # --- instructions: double tap on Start creates one test
+    await page.goto(BASE + '#/instructions?id=' + 'mock%3Aneet%3A2')
+    await page.wait_for_selector('[data-agree]')
+    await page.check('[data-agree]')
+    await page.dblclick('[data-begin]')
+    await page.wait_for_selector('.runner [data-q] .qtext', timeout=60000)
+    await page.wait_for_timeout(300)
+    check(await page.locator('dialog[open]').count() == 0, 'instructions: double tap on Start opens the test once (no replace prompt)')
+    await page.click('[data-opt="A"]')
+    await page.wait_for_timeout(300)
+    await page.reload()
+    await page.wait_for_selector('.runner [data-q] .qtext', timeout=60000)
+    prog = await progress(page)
+    check(prog['active']['ans'].get('0') == 'A', 'resume: answer survives a reload')
+    await page.click('[data-exit]')
+    await page.click('dialog button[value="ok"]')
+    await page.wait_for_selector('.tests-page')
+    check((await progress(page))['active'] is not None, 'exit: leaving keeps the test resumable')
+    check(await page.locator('.cta.warn-edge').count() == 1, 'tests: resume card after leaving')
+
+    # --- keyboard shortcut help on desktop width
+    await page.set_viewport_size({'width': 1280, 'height': 800})
+    await page.goto(BASE + '#/pyq/neet/physics/current-electricity/2')
+    await wait_q(page)
+    await page.keyboard.press('Shift+Slash')
+    await page.wait_for_selector('dialog .kb')
+    check(await page.locator('dialog kbd').count() >= 6, 'shortcuts: ? opens the keyboard shortcut list')
+    await page.keyboard.press('Escape')
+    await ctx.close()
+
+    # --- reduced motion and a brand-new student
+    b = await p.chromium.launch()
+    c2 = await b.new_context(**MOB, reduced_motion='reduce')
+    await c2.add_init_script("window.__cls = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true });")
+    pg = await c2.new_page()
+    watch(pg, 'reduced')
+    await seed(pg, fx)
+    await pg.goto(BASE + '#/dash?exam=all')
+    await pg.wait_for_selector('.tiles')
+    await pg.wait_for_timeout(50)
+    check(await pg.locator('[data-cu]:not(.cu-done)').count() == 0, 'reduced motion: count-up numbers show final values at once')
+    await pg.reload()
+    await pg.wait_for_selector('.tiles')
+    await pg.wait_for_timeout(800)
+    cls = await pg.evaluate('window.__cls')
+    check(cls < 0.1, f'layout shift on load stays under 0.1 (CLS {cls:.3f})')
+    dur = await pg.evaluate("getComputedStyle(document.querySelector('.page')).animationDuration")
+    check(dur.endswith('s') and float(dur.rstrip('ms').rstrip('s') or 0) * (0.001 if dur.endswith('ms') else 1) < 0.001, f'reduced motion: page transition off ({dur})')
+    await seed(pg, {'v': 3, 'profile': {'name': 'New Student', 'cls': 'Class 11'}, 'prefs': {'exam': 'jee-main', 'theme': 'light', 'goal': 20}, 'attempts': {}, 'bookmarks': {}, 'tests': [], 'days': {}, 'reports': {}, 'active': None, 'last': None})
+    await pg.goto(BASE + '#/')
+    await pg.reload()
+    await pg.wait_for_selector('.start-card')
+    check(await pg.locator('.steps-l li.next .btn').count() == 1, 'new user: home shows Getting started with the next step')
+    await pg.goto(BASE + '#/dash')
+    await pg.wait_for_selector('.first-run')
+    check(await pg.locator('.dash .chart').count() == 0 and await pg.locator('.first-run a[href="#/pyq"]').count() == 1, 'new user: analytics explains the first step instead of empty charts')
+    await c2.close()
+    await b.close()
+
+
+PHASES = {'m1': m1, 'm2': m2, 'm3': m3, 'm4': m4, 'm5': m5, 'd1': d1, 'd2': d2, 'v3': v3}
 
 
 async def main(names):

@@ -1,11 +1,12 @@
 // dashboard.js — performance analytics.
 import * as data from '../data.js';
 import * as store from '../store.js';
-import { html, icon, $, $$, num, pct, plural, fmtDate, fmtSecShort } from '../ui.js';
+import { html, icon, $, $$, num, pct, plural, fmtDate, fmtSecShort, countUp } from '../ui.js';
 import { topbar, currentExam, loading, statTile } from './common.js';
 import { practiceStats, acc } from '../stats.js';
-import { donut, lineChart, hbars, vbars, heatmap, chartW } from '../charts.js';
-import { fmtScore } from './testcore.js';
+import { donut, lineChart, hbars, vbars, heatmap, chartW, ring } from '../charts.js';
+import { fmtScore, startWeakDrill } from './testcore.js';
+import { weakChapters } from '../stats.js';
 
 export function downloadJSON() {
   const blob = new Blob([store.exportData()], { type: 'application/json' });
@@ -47,7 +48,7 @@ function bestStreak(days) {
 const BUCKETS = [[0, 30, '<30s'], [30, 60, '30–60s'], [60, 120, '1–2m'], [120, 180, '2–3m'], [180, 300, '3–5m'], [300, Infinity, '5m+']];
 
 export async function dashboardView(view, _a, ctx) {
-  view.innerHTML = html`<div class="page">${topbar('Performance')}${loading()}</div>`.s;
+  view.innerHTML = html`<div class="page dash">${topbar('Analytics')}${loading('Loading analytics', 'tiles')}</div>`.s;
   const ix = await data.index();
   if (!ctx.isCurrent()) return;
   let scope = ctx.query.get('exam') || currentExam(ix) || 'all';
@@ -97,12 +98,43 @@ export async function dashboardView(view, _a, ctx) {
     const hist = BUCKETS.map(([lo, hi, label]) => ({ label, v: durs.filter((d) => d >= lo && d < hi).length, cls: 'pri' }));
 
     const trendTests = tests.slice(-20);
+    const goal = store.getPref('goal') || 20;
+    const todayN = store.todayCount();
+    const streakN = store.streak();
+    const isNew = all.length === 0 && tests.length === 0;
+    // weak chapters: only within one exam, so a drill can be built from them
+    const drillEx = ex || null;
+    const weakList = drillEx ? weakChapters(st, 5, 4).map(({ k, t }) => ({ k, t, a: acc(t), ...nameOf(k) })).filter((x) => x.C) : weak.slice(0, 4);
     view.innerHTML = html`<div class="page dash">
-      ${topbar('Performance', { sub: ex ? ex.full : 'All exams', actions: html`<button type="button" class="btn ghost sm" data-export>${icon('download')}<span>Export</span></button>`.s })}
+      ${topbar('Analytics', { sub: ex ? ex.full : 'All exams', actions: html`<button type="button" class="btn ghost sm" data-export>${icon('download')}<span>Export</span></button>`.s })}
       <div class="seg pills scroll-x" role="radiogroup" aria-label="Show performance for">
-        <button type="button" role="radio" class="pill ${scope === 'all' ? 'on' : ''}" aria-checked="${scope === 'all'}" data-scope="all">All exams</button>
-        ${ix.exams.map((e) => html`<button type="button" role="radio" class="pill ${scope === e.id ? 'on' : ''}" aria-checked="${scope === e.id}" data-scope="${e.id}">${e.name}</button>`)}
+        <button type="button" role="radio" class="pill ${scope === 'all' ? 'on' : ''}" aria-checked="${String(scope === 'all')}" data-scope="all">All exams</button>
+        ${ix.exams.map((e) => html`<button type="button" role="radio" class="pill ${scope === e.id ? 'on' : ''}" aria-checked="${String(scope === e.id)}" data-scope="${e.id}">${e.name}</button>`)}
       </div>
+
+      <section class="card today mt" aria-labelledby="h-today">
+        ${ring(todayN / goal, { size: 88, thick: 9, big: num(todayN), small: `of ${goal}`, label: `${todayN} of ${goal} questions today`, cls: todayN >= goal ? 'done' : '' })}
+        <div class="today-t">
+          <h2 id="h-today" class="h-card">Today</h2>
+          <p>${todayN >= goal ? 'Daily goal reached.' : `${plural(Math.max(0, goal - todayN), 'question')} to reach your daily goal.`}</p>
+        </div>
+        <div class="today-s">
+          <span class="ts-ic">${icon('streak')}</span>
+          <span><b data-cu>${num(streakN)}</b><small>day streak</small></span>
+          <span class="muted small">Best ${plural(best, 'day')}</span>
+        </div>
+      </section>
+
+      ${isNew ? html`<section class="card first-run mt" aria-labelledby="h-first">
+        <span class="fr-ic">${icon('chart')}</span>
+        <h2 id="h-first">Your analytics start with your first answer</h2>
+        <p>Every number here comes from questions you answer and tests you take on this device. Nothing is filled in for you.</p>
+        <ol class="fr-steps">
+          <li><b>Answer 5 or more questions in one chapter.</b> Accuracy, time per question and chapter strength appear.</li>
+          <li><b>Take a timed test.</b> Your score trend and recent results appear.</li>
+        </ol>
+        <div class="row gap wrap"><a class="btn primary" href="#/pyq">${icon('book')}<span>Start with PYQs</span></a><a class="btn ghost" href="#/tests?tab=chapters">Browse tests</a></div>
+      </section>` : ''}
 
       <section class="tiles six mt" aria-label="Summary">
         ${statTile('Questions solved', num(st.total.solved), ex ? `of ${num(ex.n)} in ${ex.name}` : 'across all exams')}
@@ -113,6 +145,11 @@ export async function dashboardView(view, _a, ctx) {
         ${statTile('Bookmarked', num(Object.values(store.bookmarks()).filter((b) => !exId || b.e === exId).length), html`<a href="#/bookmarks">Open bookmarks</a>`)}
       </section>
 
+      ${isNew ? '' : html`
+      ${weakList.length ? html`<section class="card pad mt weak-card" aria-labelledby="h-wk">
+        <div class="h-row"><h2 id="h-wk" class="h-card">Weakest chapters</h2>${drillEx ? html`<button type="button" class="btn primary sm" data-drill>${icon('zap')}<span>Practise these</span></button>` : html`<span class="muted small">Pick one exam to practise these</span>`}</div>
+        <ul class="wk-list">${weakList.map((c) => html`<li><a href="#/pyq/${c.E.id}/${c.S.id}/${c.C.id}"><span class="wk-t"><b>${c.C.name}</b><small>${c.S.name}${drillEx ? '' : ' · ' + c.E.name} · ${num(c.t.correct)} of ${num(c.t.graded)} correct</small></span><span class="acc-pill ${c.a < 50 ? 'bad' : c.a < 75 ? 'part' : 'ok'}">${c.a}%</span></a></li>`)}</ul>
+      </section>` : ''}
       <div class="dgrid">
         <section class="card pad" aria-labelledby="h-dn">
           <h2 id="h-dn" class="h-card">Attempted questions</h2>
@@ -134,7 +171,7 @@ export async function dashboardView(view, _a, ctx) {
           ${trendTests.length ? html`${lineChart([
               { pts: trendTests.map((t) => (t.max ? Math.max(0, (t.score / t.max) * 100) : 0)), cls: 's1', label: 'Score', area: true },
               { pts: trendTests.map((t) => (t.attempted ? (t.correct / t.attempted) * 100 : 0)), cls: 's2', label: 'Accuracy' },
-            ], { W: chartW(true), xLabels: trendTests.map((t, i) => String(tests.length - trendTests.length + i + 1)), label: `Score and accuracy across your last ${trendTests.length} tests` })}
+            ], { W: chartW(true), xLabels: trendTests.map((t, i) => String(tests.length - trendTests.length + i + 1)), tipPrefix: 'Test ', label: `Score and accuracy across your last ${trendTests.length} tests` })}
             <ul class="legend inline"><li><span class="pk ln1"></span>Score %</li><li><span class="pk ln2"></span>Accuracy %</li><li class="muted">Test number, oldest first</li></ul>`
           : html`<div class="empty sm"><p>Take a test to see your score trend.</p><a class="btn ghost" href="#/tests">Browse tests</a></div>`}
         </section>
@@ -167,14 +204,21 @@ export async function dashboardView(view, _a, ctx) {
         </div>` : html`<p class="muted small">A chapter is rated once you have at least 5 auto-checked answers in it.</p>`}
       </section>
 
-      <section class="block"><h2 class="h-sec">Recent tests</h2>
+      `}
+      <section class="block" id="recent" aria-labelledby="h-rt"><h2 class="h-sec" id="h-rt">Recent tests</h2>
         ${tests.length ? html`<div class="card list">${tests.slice().reverse().slice(0, 8).map((t) => html`<a class="row-link" href="#/result/${t.id}">
           <span class="rl-t"><b>${t.title}</b><small>${fmtDate(t.submittedAt)} · ${plural(t.qs.length, 'question')} · ${t.attempted ? pct(t.correct, t.attempted) : 0}% accuracy</small></span>
           <span class="score-pill">${fmtScore(t.score)}<small>/${t.max}</small></span>${icon('right')}</a>`)}</div>`
         : html`<div class="card"><div class="empty sm"><p>No tests yet.</p><a class="btn ghost" href="#/tests">Browse tests</a></div></div>`}
       </section>
     </div>`.s;
-    $$('[data-scope]', view).forEach((b) => (b.onclick = () => { scope = b.dataset.scope; render(); }));
+    $$('[data-scope]', view).forEach((b) => (b.onclick = () => { scope = b.dataset.scope; render(); countUp(view); }));
+    const drill = $('[data-drill]', view);
+    if (drill) drill.onclick = async () => {
+      drill.disabled = true;
+      try { await startWeakDrill(drillEx, weakList.map((w) => w.k.split('/').slice(1).join('/'))); }
+      finally { if (drill.isConnected) drill.disabled = false; }
+    };
     $('[data-export]', view).onclick = () => downloadJSON();
   };
   render();

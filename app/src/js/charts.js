@@ -23,7 +23,7 @@ export function donut(segs, { size = 132, thick = 16, center = null, label = 'Br
       if (s.v <= 0) continue;
       const len = (c * s.v) / total;
       const gap = segs.filter((x) => x.v > 0).length > 1 ? Math.min(2, len / 3) : 0;
-      arcs += `<circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="dn ${s.cls}" stroke-width="${thick}" stroke-dasharray="${f1(Math.max(0, len - gap))} ${f1(c)}" stroke-dashoffset="${f1(-off)}" transform="rotate(-90 ${size / 2} ${size / 2})"><title>${esc(s.label)}: ${num(s.v)}</title></circle>`;
+      arcs += `<circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="dn ${s.cls}" stroke-width="${thick}" stroke-dasharray="${f1(Math.max(0, len - gap))} ${f1(c)}" stroke-dashoffset="${f1(-off)}" transform="rotate(-90 ${size / 2} ${size / 2})" data-tip="${esc(s.label)}: ${num(s.v)}"></circle>`;
       off += len;
     }
   }
@@ -31,23 +31,23 @@ export function donut(segs, { size = 132, thick = 16, center = null, label = 'Br
     ? `<text x="50%" y="${size / 2 - 2}" text-anchor="middle" class="dn-big">${esc(center.big)}</text><text x="50%" y="${size / 2 + 16}" text-anchor="middle" class="dn-small">${esc(center.small || '')}</text>`
     : '';
   const aria = segs.map((s) => `${s.label} ${s.v}`).join(', ');
-  return raw(`<svg class="donut" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${esc(label)}: ${esc(aria)}"><circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="dn-bg" stroke-width="${thick}"/>${arcs}${mid}</svg>`);
+  return raw(`<svg class="donut draw" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${esc(label)}: ${esc(aria)}"><circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="dn-bg" stroke-width="${thick}"/>${arcs}${mid}</svg>`);
 }
 
 /** Progress ring (0..1). */
 export function ring(frac, { size = 96, thick = 9, big = '', small = '', cls = '', label = '' } = {}) {
   const r = (size - thick) / 2, c = 2 * Math.PI * r;
   const f = Math.max(0, Math.min(1, frac || 0));
-  return raw(`<svg class="ringc ${cls}" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${esc(label || big)}">
+  return raw(`<svg class="ringc draw ${cls}" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${esc(label || big)}">
     <circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="rg-bg" stroke-width="${thick}"/>
-    ${f > 0 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="rg-fg" stroke-width="${thick}" stroke-dasharray="${f1(c * f)} ${f1(c)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>` : ''}
+    ${f > 0 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${f1(r)}" class="rg-fg" stroke-width="${thick}" stroke-dasharray="${f1(c * f)} ${f1(c)}" style="--len:${f1(c * f)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>` : ''}
     <text x="50%" y="${small ? size / 2 + 1 : size / 2 + 6}" text-anchor="middle" class="rg-big">${esc(big)}</text>
     ${small ? `<text x="50%" y="${size / 2 + 17}" text-anchor="middle" class="rg-small">${esc(small)}</text>` : ''}
   </svg>`);
 }
 
 /** Line chart on a 0..100 scale. series: [{pts:[number|null], cls, label}], xLabels: [string]. */
-export function lineChart(series, { W = chartW(), H = 220, xLabels = [], yTicks = [0, 25, 50, 75, 100], yMax = 100, suffix = '%', label = 'Trend' } = {}) {
+export function lineChart(series, { W = chartW(), H = 220, xLabels = [], yTicks = [0, 25, 50, 75, 100], yMax = 100, suffix = '%', label = 'Trend', tipPrefix = '' } = {}) {
   const L = 42, R = 12, T = 12, B = 26;
   const n = Math.max(...series.map((s) => s.pts.length), 1);
   const x = (i) => (n === 1 ? (L + W - R) / 2 : L + ((W - L - R) * i) / (n - 1));
@@ -63,20 +63,24 @@ export function lineChart(series, { W = chartW(), H = 220, xLabels = [], yTicks 
       body += `<path d="${d}L${f1(last[0])},${f1(y(0))}L${f1(first[0])},${f1(y(0))}Z" class="area ${s.cls}"/>`;
     }
     body += `<path d="${d}" class="ln ${s.cls}"/>`;
-    pts.forEach((p, i) => { if (p) body += `<circle cx="${f1(p[0])}" cy="${f1(p[1])}" r="3.5" class="pt ${s.cls}"><title>${esc(s.label)}${xLabels[i] ? ' · ' + esc(xLabels[i]) : ''}: ${Math.round(s.pts[i])}${suffix}</title></circle>`; });
+    pts.forEach((p, i) => {
+      if (!p) return;
+      const tip = `${s.label}${xLabels[i] ? ' · ' + (tipPrefix || '') + xLabels[i] : ''}: ${Math.round(s.pts[i])}${suffix}`;
+      body += `<circle cx="${f1(p[0])}" cy="${f1(p[1])}" r="3.5" class="pt ${s.cls}"/><circle cx="${f1(p[0])}" cy="${f1(p[1])}" r="12" class="hit" tabindex="0" role="img" aria-label="${esc(tip)}" data-tip="${esc(tip)}"/>`;
+    });
   }
   const step = Math.ceil(n / 8);
   const xl = xLabels.map((t, i) => (i % step === 0 || i === n - 1 ? `<text x="${f1(x(i))}" y="${H - 6}" text-anchor="middle" class="ax">${esc(t)}</text>` : '')).join('');
-  return raw(`<svg class="chart fluid" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}${body}${xl}</svg>`);
+  return raw(`<svg class="chart fluid draw line" viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(label)}">${g}${body}${xl}</svg>`);
 }
 
 /** Horizontal bars (HTML, so labels wrap). rows: [{label, sub, v (0..100) | null, cls, href}] */
 export function hbars(rows, { empty = 'No data yet' } = {}) {
   if (!rows.length) return raw(`<p class="muted small">${esc(empty)}</p>`);
-  return raw(`<ul class="hbars" role="list">${rows.map((r) => {
+  return raw(`<ul class="hbars draw" role="list">${rows.map((r) => {
     const v = r.v == null ? null : Math.max(0, Math.min(100, r.v));
     const inner = `<span class="hb-top"><span class="hb-l">${esc(r.label)}</span><span class="hb-v">${v == null ? '—' : Math.round(v) + '%'}</span></span>
-      <span class="hb-track" aria-hidden="true"><span class="hb-fill ${r.cls || ''}" style="width:${v == null ? 0 : v}%"></span></span>
+      <span class="hb-track" aria-hidden="true"><span class="hb-fill ${r.cls || ''}" style="--w:${v == null ? 0 : (v / 100).toFixed(3)}"></span></span>
       ${r.sub ? `<span class="hb-sub">${esc(r.sub)}</span>` : ''}`;
     return `<li>${r.href ? `<a class="hb" href="${esc(r.href)}">${inner}</a>` : `<div class="hb">${inner}</div>`}</li>`;
   }).join('')}</ul>`);
@@ -96,11 +100,12 @@ export function vbars(bars, { W = chartW(), H = 180, label = 'Chart', unit = '' 
   bars.forEach((b, i) => {
     const h = b.v ? Math.max(2, y(0) - y(b.v)) : 0;
     const x = L + i * bw + bw * 0.18;
-    s += `<rect x="${f1(x)}" y="${f1(y(0) - h)}" width="${f1(Math.max(1, bw * 0.64))}" height="${f1(h)}" rx="3" class="vb ${b.cls || ''}"><title>${esc(b.title || b.label)}: ${num(b.v)}${unit}</title></rect>`;
+    s += `<rect x="${f1(x)}" y="${f1(y(0) - h)}" width="${f1(Math.max(1, bw * 0.64))}" height="${f1(h)}" rx="3" class="vb ${b.cls || ''}" data-tip="${esc(b.title || b.label)}: ${num(b.v)}${unit}"></rect>`;
+    if (n <= 24) s += `<rect x="${f1(L + i * bw)}" y="${T}" width="${f1(bw)}" height="${f1(y(0) - T)}" class="hit" tabindex="0" role="img" aria-label="${esc(b.title || b.label)}: ${num(b.v)}${unit}" data-tip="${esc(b.title || b.label)}: ${num(b.v)}${unit}"/>`;
     const step = Math.ceil(n / 10);
     if (b.label && (i % step === 0 || i === n - 1)) s += `<text x="${f1(L + i * bw + bw / 2)}" y="${H - 6}" text-anchor="middle" class="ax">${esc(b.label)}</text>`;
   });
-  return raw(`<svg class="chart fluid" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}${s}</svg>`);
+  return raw(`<svg class="chart fluid draw bars" viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(label)}">${g}${s}</svg>`);
 }
 function niceMax(m) {
   if (m <= 5) return 5;
@@ -131,7 +136,7 @@ export function heatmap(days, keyOf, { weeks = 18, label = 'Questions answered p
   vals.forEach((x, i) => {
     const col = Math.floor(i / 7), row = i % 7;
     const cx = left + col * (cell + gap), cy = top + row * (cell + gap);
-    s += `<rect x="${cx}" y="${cy}" width="${cell}" height="${cell}" rx="3" class="hm l${lvl(x.v)}"><title>${x.date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${x.v} answered</title></rect>`;
+    s += `<rect x="${cx}" y="${cy}" width="${cell}" height="${cell}" rx="3" class="hm l${lvl(x.v)}" data-tip="${x.date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${x.v} answered"></rect>`;
     if (row === 0 && x.date.getMonth() !== lastMonth) {
       lastMonth = x.date.getMonth();
       if (col < cols - 1 && col - lastCol >= 3 && (lastCol = col) >= 0) s += `<text x="${cx}" y="${top - 5}" class="ax">${x.date.toLocaleDateString('en-IN', { month: 'short' })}</text>`;
@@ -141,7 +146,7 @@ export function heatmap(days, keyOf, { weeks = 18, label = 'Questions answered p
   const total = vals.reduce((a, b) => a + b.v, 0);
   const active = vals.filter((v) => v.v > 0).length;
   return {
-    svg: raw(`<div class="hm-wrap scroll-x"><svg class="chart heat" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(label)}: ${total} in ${weeks} weeks">${s}</svg></div>`),
+    svg: raw(`<div class="hm-wrap scroll-x" tabindex="0" role="region" aria-label="Questions per day, scrolls sideways"><svg class="chart heat" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(label)}: ${total} in ${weeks} weeks">${s}</svg></div>`),
     total, active,
   };
 }

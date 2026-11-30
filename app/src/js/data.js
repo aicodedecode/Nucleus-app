@@ -5,14 +5,17 @@ const chunkCache = new Map();   // url -> Promise<array>
 const poolCache = new Map();
 let spriteP = null;
 
-async function getJSON(url) {
-  const r = await fetch(url);
+let VER = '';
+async function getJSON(url, opts) {
+  const r = await fetch(url, opts);
   if (!r.ok) throw new Error(`Could not load ${url} (${r.status})`);
   return r.json();
 }
 
 export function index() {
-  if (!indexP) indexP = getJSON(BASE + 'index.json').catch((e) => { indexP = null; throw e; });
+  if (!indexP) indexP = getJSON(BASE + 'index.json?t=' + Date.now(), { cache: 'no-store' })
+    .then((ix) => { VER = ix.version || ''; return ix; })
+    .catch((e) => { indexP = null; throw e; });
   return indexP;
 }
 
@@ -34,7 +37,7 @@ export const usesSprite = (examId) => examId === 'jee-main' || examId === 'jee-a
 /** MathJax glyph sprite: injected once into the document so <use href="#g.."> resolves. */
 export function ensureSprite() {
   if (!spriteP) {
-    spriteP = fetch(BASE + 'mjx.svg')
+    spriteP = index().then(() => fetch(BASE + 'mjx.svg?v=' + VER))
       .then((r) => { if (!r.ok) throw new Error('sprite'); return r.text(); })
       .then((txt) => {
         const holder = document.createElement('div');
@@ -52,7 +55,7 @@ export function ensureSprite() {
 export function chunk(examId, subjId, chId, n) {
   const url = `${BASE}q/${examId}/${subjId}/${chId}.${n}.json`;
   if (!chunkCache.has(url)) {
-    const p = getJSON(url).catch((e) => { chunkCache.delete(url); throw e; });
+    const p = index().then(() => getJSON(url + '?v=' + VER)).catch((e) => { chunkCache.delete(url); throw e; });
     chunkCache.set(url, p);
   }
   return chunkCache.get(url);
@@ -74,7 +77,7 @@ export async function chapterQuestions(examId, subjId, chId) {
 /** Test pool rows: [id, subjIdx, chapIdx, year, type, chunk, marks]. */
 export function pool(examId) {
   if (!poolCache.has(examId)) {
-    const p = getJSON(`${BASE}pool/${examId}.json`).catch((e) => { poolCache.delete(examId); throw e; });
+    const p = index().then(() => getJSON(`${BASE}pool/${examId}.json?v=${VER}`)).catch((e) => { poolCache.delete(examId); throw e; });
     poolCache.set(examId, p);
   }
   return poolCache.get(examId);

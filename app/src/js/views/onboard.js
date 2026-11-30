@@ -27,11 +27,11 @@ export function profileFields(ix, p, exam, step = 'all') {
       <input class="input" name="name" autocomplete="name" maxlength="60" required value="${p.name || ''}" placeholder="As you want it on your profile">
       <span class="err" data-err="name" hidden>Please enter your name.</span></label>
     <div class="field"><span class="lbl" id="l-cls">Class <span class="req" aria-hidden="true">*</span></span>
-      <div class="chips" role="radiogroup" aria-labelledby="l-cls">${CLASSES.map((c) => html`<button type="button" role="radio" class="chip ${p.cls === c ? 'on' : ''}" aria-checked="${p.cls === c}" data-cls="${c}">${c}</button>`)}</div>
+      <div class="chips" role="radiogroup" aria-labelledby="l-cls">${CLASSES.map((c) => html`<button type="button" role="radio" class="chip ${p.cls === c ? 'on' : ''}" aria-checked="${String(p.cls === c)}" data-cls="${c}">${c}</button>`)}</div>
       <span class="err" data-err="cls" hidden>Please choose your class.</span></div>`;
   const s2 = html`
     <div class="field"><span class="lbl" id="l-ex">Target exam <span class="req" aria-hidden="true">*</span></span>
-      <div class="exam-pick" role="radiogroup" aria-labelledby="l-ex">${exams.map((e) => html`<button type="button" role="radio" class="ep ${exam === e.id ? 'on' : ''}" aria-checked="${exam === e.id}" data-ex="${e.id}">
+      <div class="exam-pick" role="radiogroup" aria-labelledby="l-ex">${exams.map((e) => html`<button type="button" role="radio" class="ep ${exam === e.id ? 'on' : ''}" aria-checked="${String(exam === e.id)}" data-ex="${e.id}">
         <b>${e.name}</b><small>${num(e.n)} questions</small><span class="ep-check" aria-hidden="true">${icon('check')}</span></button>`)}</div>
       <span class="err" data-err="exam" hidden>Please choose the exam you are preparing for.</span></div>
     <label class="field"><span class="lbl">Batch <span class="opt-t">optional</span></span>

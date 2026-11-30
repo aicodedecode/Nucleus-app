@@ -56,7 +56,7 @@ export function questionHTML(q, { mode = 'practice', answer = null, checked = fa
         if (sel && !isKey) { cls += ' bad'; mark = icon('x').s; }
       }
       const disabled = (mode === 'practice' && checked) || mode === 'review';
-      body += `<button type="button" class="${cls}" data-opt="${letter}" aria-pressed="${sel}" ${disabled ? 'aria-disabled="true"' : ''}>
+      body += `<button type="button" class="${cls}" data-opt="${letter}" aria-pressed="${String(sel)}" ${disabled ? 'aria-disabled="true"' : ''}>
         <span class="opt-l" aria-hidden="true">${multi ? `<span class="box">${sel ? icon('check').s : ''}</span>` : letter}</span>
         <span class="opt-body"><span class="sr-only">Option ${letter}: </span>${o}</span>
         <span class="opt-mark">${mark}</span>

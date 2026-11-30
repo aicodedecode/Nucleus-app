@@ -7,7 +7,7 @@ const DB_NAME = 'nucleus-pyq';
 const DB_STORE = 'kv';
 const KEY = 'progress';
 const LS_KEY = 'nucleus-pyq-progress';
-const SCHEMA = 2;
+const SCHEMA = 3;
 
 let state = null;
 let saveTimer = null;
@@ -27,7 +27,7 @@ function blank() {
     last: null,     // {e,s,c,i,ts} last practised position
     profile: null,  // {name, cls, batch, roll, phone, city, createdAt, updatedAt}; target exam lives in prefs.exam
     reports: {},    // gid -> {e,s,c,reason,note,ts}  issues a student reported on a question
-    prefs: { exam: null, theme: 'system', goal: 20 },
+    prefs: { exam: null, theme: 'system', goal: 20, haptics: true },
   };
 }
 
@@ -89,7 +89,10 @@ async function backendSave(data) {
 // ---------- lifecycle
 export async function init() {
   const loaded = await backendLoad();
+  const fromV = loaded && typeof loaded === 'object' ? loaded.v : null;
   state = migrate(loaded);
+  // an older schema (or progress found only in the localStorage fallback) is written back once in the new shape
+  if (loaded && fromV !== SCHEMA) { dirty = true; flush(); }
   // theme preference mirrored to localStorage for a flash-free first paint
   try { localStorage.setItem('nucleus-theme', state.prefs.theme || 'system'); } catch (e) {}
   if (channel) {
@@ -110,7 +113,16 @@ export async function init() {
 function migrate(s) {
   const b = blank();
   if (!s || typeof s !== 'object') return b;
-  for (const k of Object.keys(b)) if (s[k] === undefined) s[k] = b[k];
+  for (const k of Object.keys(b)) if (s[k] === undefined || s[k] === null && b[k] !== null) s[k] = b[k];
+  // schema 1/2 -> 3: only additions (prefs.haptics). Repair shapes that an old build or a hand-edited backup may carry.
+  if (typeof s.attempts !== 'object' || Array.isArray(s.attempts)) s.attempts = {};
+  if (typeof s.bookmarks !== 'object' || Array.isArray(s.bookmarks)) s.bookmarks = {};
+  if (!Array.isArray(s.tests)) s.tests = [];
+  if (typeof s.days !== 'object' || Array.isArray(s.days)) s.days = {};
+  if (typeof s.reports !== 'object' || Array.isArray(s.reports)) s.reports = {};
+  s.tests = s.tests.filter((t) => t && t.id && t.cfg && Array.isArray(t.qs));
+  for (const t of s.tests) for (const k of ['ans', 'marked', 'times', 'verdicts', 'bySubject']) if (!t[k] || typeof t[k] !== 'object') t[k] = {};
+  if (s.active && (!Array.isArray(s.active.qs) || !s.active.endsAt)) s.active = null;
   s.prefs = Object.assign(b.prefs, s.prefs || {});
   s.v = SCHEMA;
   return s;

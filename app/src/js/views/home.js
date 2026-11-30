@@ -2,13 +2,13 @@
 import * as data from '../data.js';
 import * as store from '../store.js';
 import { go } from '../nav.js';
-import { html, icon, $, $$, num, fmtDur, plural, initials } from '../ui.js';
+import { html, raw, icon, $, $$, num, pct, fmtDur, fmtDate, plural, initials, countUp } from '../ui.js';
 import { currentExam, loading, EXAM_ORDER } from './common.js';
 import { practiceStats, acc, weakChapters } from '../stats.js';
 import { ring, hbars } from '../charts.js';
 import { seriesFor } from '../series.js';
 import { testCard } from './tests.js';
-import { resultsBySeries } from './testcore.js';
+import { resultsBySeries, startWeakDrill, fmtScore } from './testcore.js';
 
 function greeting(d = new Date()) {
   const h = d.getHours();
@@ -17,7 +17,7 @@ function greeting(d = new Date()) {
 
 export async function homeView(view, _args, ctx) {
   if (!store.hasProfile()) { go('welcome', true); return; }
-  view.innerHTML = html`<div class="page">${loading()}</div>`.s;
+  view.innerHTML = html`<div class="page home">${loading('Loading your home', 'home')}</div>`.s;
   const ix = await data.index();
   if (!ctx.isCurrent()) return;
 
@@ -44,6 +44,18 @@ export async function homeView(view, _args, ctx) {
     const weak = weakChapters(st, 5, 4);
     const first = (p.name || '').split(' ')[0];
     const left = Math.max(0, goal - todayN);
+    const allAttempts = Object.keys(store.allAttempts()).length;
+    const allTests = store.tests().length;
+    const startHref = lastCh ? `#/pyq/${lastCh.e.id}/${lastCh.s.id}/${lastCh.c.id}/${last.i || 0}${last.id ? '?id=' + last.id : ''}` : `#/pyq/${exId}`;
+    // first-run checklist: every tick comes from stored progress
+    const steps = [
+      [allAttempts > 0, 'Answer your first question', 'Open any chapter in PYQs and pick an option.', startHref, 'Open PYQs'],
+      [todayN >= goal || Object.values(store.days()).some((n) => n >= goal), `Reach a daily goal of ${goal}`, 'The ring above fills as you answer.', startHref, 'Practise'],
+      [allTests > 0, 'Take your first timed test', 'A chapter test is a short start.', `#/tests?exam=${exId}&tab=chapters`, 'Browse tests'],
+    ];
+    const showSteps = steps.some((x) => !x[0]) && allAttempts < 60;
+    const nextStep = steps.find((x) => !x[0]);
+    const recent = store.tests().slice(-3).reverse();
 
     view.innerHTML = html`<div class="page home">
       <header class="hello">
@@ -58,7 +70,7 @@ export async function homeView(view, _args, ctx) {
       <section class="target" aria-labelledby="h-target">
         <h2 id="h-target" class="sr-only">Target exam</h2>
         <div class="seg pills scroll-x" role="radiogroup" aria-label="Target exam">
-          ${exams.map((e) => html`<button type="button" role="radio" class="pill ${e.id === exId ? 'on' : ''}" aria-checked="${e.id === exId}" data-exam="${e.id}">${e.name}</button>`)}
+          ${exams.map((e) => html`<button type="button" role="radio" class="pill ${e.id === exId ? 'on' : ''}" aria-checked="${String(e.id === exId)}" data-exam="${e.id}">${e.name}</button>`)}
         </div>
       </section>
 
@@ -75,16 +87,25 @@ export async function homeView(view, _args, ctx) {
             <h2 id="h-goal">Daily goal</h2>
             <p>${todayN >= goal ? 'Goal reached. Well done.' : todayN ? `${plural(left, 'question')} to go today.` : `Answer ${goal} questions today.`}</p>
             <p class="streak">${icon('streak')}<span><b>${plural(streak, 'day')}</b> streak</span></p>
-            <a class="btn primary sm" href="${lastCh ? `#/pyq/${lastCh.e.id}/${lastCh.s.id}/${lastCh.c.id}/${last.i || 0}${last.id ? '?id=' + last.id : ''}` : `#/pyq/${exId}`}">${todayN >= goal ? 'Keep going' : 'Practise now'}</a>
+            <a class="btn primary sm" href="${startHref}">${todayN >= goal ? 'Keep going' : 'Practise now'}</a>
           </div>
         </section>
         <section class="qstats" aria-label="Quick stats">
-          <a class="qs" href="#/dash?exam=${exId}"><span class="qs-ic">${icon('checkCircle')}</span><b>${num(st.total.solved)}</b><small>solved in ${ex.name}</small></a>
-          <a class="qs" href="#/dash?exam=${exId}"><span class="qs-ic">${icon('target')}</span><b>${a == null ? '—' : a + '%'}</b><small>accuracy</small></a>
-          <a class="qs" href="#/tests?exam=${exId}"><span class="qs-ic">${icon('timer')}</span><b>${num(tests.length)}</b><small>${tests.length === 1 ? 'test' : 'tests'} taken</small></a>
+          <a class="qs" href="#/dash?exam=${exId}"><span class="qs-ic">${icon('checkCircle')}</span><b data-cu>${num(st.total.solved)}</b><small>solved in ${ex.name}</small></a>
+          <a class="qs" href="#/dash?exam=${exId}"><span class="qs-ic">${icon('target')}</span><b data-cu>${a == null ? '—' : a + '%'}</b><small>accuracy</small></a>
+          <a class="qs" href="#/tests?exam=${exId}"><span class="qs-ic">${icon('timer')}</span><b data-cu>${num(tests.length)}</b><small>${tests.length === 1 ? 'test' : 'tests'} taken</small></a>
           <a class="qs" href="#/bookmarks"><span class="qs-ic">${icon('bookmark')}</span><b>${num(Object.values(store.bookmarks()).filter((b) => b.e === exId).length)}</b><small>bookmarked</small></a>
         </section>
       </div>
+
+      ${showSteps ? html`<section class="card start-card" aria-labelledby="h-start">
+          <div class="h-row"><h2 id="h-start" class="h-card">Getting started</h2><span class="muted small">${steps.filter((x) => x[0]).length} of ${steps.length} done</span></div>
+          <ol class="steps-l">${steps.map(([done, t, sub, href, cta]) => html`<li class="${done ? 'done' : ''} ${nextStep && nextStep[1] === t ? 'next' : ''}">
+            <span class="sl-dot" aria-hidden="true">${done ? icon('check') : ''}</span>
+            <span class="sl-t"><b>${t}</b>${done ? html`<span class="sr-only"> (done)</span>` : html`<small>${sub}</small>`}</span>
+            ${!done && nextStep && nextStep[1] === t ? html`<a class="btn primary sm" href="${href}">${cta}</a>` : ''}
+          </li>`)}</ol>
+        </section>` : ''}
 
       ${lastCh ? html`<a class="card cta" href="#/pyq/${lastCh.e.id}/${lastCh.s.id}/${lastCh.c.id}/${last.i || 0}${last.id ? '?id=' + last.id : ''}">
           <span class="cta-ic">${icon('play')}</span>
@@ -101,10 +122,17 @@ export async function homeView(view, _args, ctx) {
         <div class="rec" data-rec>${loading('Finding tests')}</div>
       </section>
 
+      ${recent.length ? html`<section class="block" aria-labelledby="h-recent">
+        <div class="h-row"><h2 id="h-recent" class="h-sec">Recent tests</h2><a class="link-s" href="#/dash?exam=all">All results${icon('right')}</a></div>
+        <div class="card list">${recent.map((t) => html`<a class="row-link" href="#/result/${t.id}">
+          <span class="rl-t"><b>${t.title}</b><small>${fmtDate(t.submittedAt)} · ${t.attempted ? pct(t.correct, t.attempted) : 0}% accuracy</small></span>
+          <span class="score-pill">${fmtScore(t.score)}<small>/${t.max}</small></span>${icon('right')}</a>`)}</div>
+      </section>` : ''}
+
       <div class="home-cols">
         <section class="block" aria-labelledby="h-weak">
           <div class="h-row"><h2 id="h-weak" class="h-sec">Chapters to work on</h2><a class="link-s" href="#/dash?exam=${exId}">Analytics${icon('right')}</a></div>
-          ${weak.length ? html`<div class="card list">${weak.map(({ k, t }) => {
+          ${weak.length ? html`<div class="card list weak-list">${weak.map(({ k, t }) => {
             const [e, s, c] = k.split('/');
             const S = ex.subjects.find((x) => x.id === s);
             const C = S && S.chapters.find((x) => x.id === c);
@@ -113,7 +141,9 @@ export async function homeView(view, _args, ctx) {
             return html`<a class="row-link" href="#/pyq/${e}/${s}/${c}">
               <span class="rl-t"><b>${C.name}</b><small>${S.name} · ${num(t.correct)} of ${num(t.graded)} correct</small></span>
               <span class="acc-pill ${v < 50 ? 'bad' : v < 75 ? 'part' : 'ok'}">${v}%</span>${icon('right')}</a>`;
-          })}</div>` : html`<div class="card"><div class="empty sm">${icon('target')}<p>Answer at least 5 questions in a chapter and the ones that need work will show here.</p></div></div>`}
+          })}
+            <div class="list-foot"><button type="button" class="btn primary sm" data-drill>${icon('zap')}<span>Practise these</span></button><span class="muted small">A short timed drill from these chapters</span></div>
+          </div>` : html`<div class="card"><div class="empty sm">${icon('target')}<p>Answer at least 5 questions in a chapter and the ones that need work will show here.</p></div></div>`}
         </section>
         <section class="block" aria-labelledby="h-subj">
           <h2 id="h-subj" class="h-sec">Subjects</h2>
@@ -126,7 +156,13 @@ export async function homeView(view, _args, ctx) {
       </div>
     </div>`.s;
 
-    for (const b of $$('[data-exam]', view)) b.onclick = () => { store.setPref('exam', b.dataset.exam); render(); };
+    for (const b of $$('[data-exam]', view)) b.onclick = () => { store.setPref('exam', b.dataset.exam); render(); countUp(view); };
+    const drill = $('[data-drill]', view);
+    if (drill) drill.onclick = async () => {
+      drill.disabled = true;
+      try { await startWeakDrill(ex, weak.map((w) => w.k.split('/').slice(1).join('/'))); }
+      finally { if (drill.isConnected) drill.disabled = false; }
+    };
 
     // recommended tests: next unattempted mock, a test on the weakest (or last) chapter, latest year set
     const recEl = $('[data-rec]', view);

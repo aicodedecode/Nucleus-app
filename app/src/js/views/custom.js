@@ -105,14 +105,14 @@ export async function customTestView(view, _args, ctx) {
 
         <div class="field"><span class="lbl" id="l-type">Type</span>
           <div class="presets" role="radiogroup" aria-labelledby="l-type">
-            ${ps.map((p) => html`<button type="button" role="radio" aria-checked="${p.id === B.preset.id}" class="preset ${p.id === B.preset.id ? 'on' : ''}" data-preset="${p.id}">
+            ${ps.map((p) => html`<button type="button" role="radio" aria-checked="${String(p.id === B.preset.id)}" class="preset ${p.id === B.preset.id ? 'on' : ''}" data-preset="${p.id}">
               <b>${p.name}</b><small>${p.desc(ex)}</small></button>`)}
           </div>
         </div>
 
         <div class="field"><span class="lbl" id="l-sub">Subjects</span>
           <div class="chips" role="group" aria-labelledby="l-sub">
-            ${ex.subjects.map((s) => html`<button type="button" class="chip ${B.subjects.has(s.id) ? 'on' : ''}" aria-pressed="${B.subjects.has(s.id)}" data-subj="${s.id}" ${s.k ? '' : 'disabled'}>${s.name}</button>`)}
+            ${ex.subjects.map((s) => html`<button type="button" class="chip ${B.subjects.has(s.id) ? 'on' : ''}" aria-pressed="${String(B.subjects.has(s.id))}" data-subj="${s.id}" ${s.k ? '' : 'disabled'}>${s.name}</button>`)}
           </div>
         </div>
 

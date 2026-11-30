@@ -1,7 +1,7 @@
 // settings.js — the student's profile page: details, daily goal, appearance, data, reports, about.
 import * as store from '../store.js';
 import * as data from '../data.js';
-import { html, icon, $, $$, toast, confirmDialog, num, plural, initials, fmtDate } from '../ui.js';
+import { html, icon, $, $$, toast, confirmDialog, num, plural, initials, fmtDate, shortcutsDialog, SHORTCUTS, haptic } from '../ui.js';
 import { topbar } from './common.js';
 import { applyTheme } from '../theme.js';
 import { profileFields, bindProfileFields, readProfile } from './onboard.js';
@@ -19,6 +19,7 @@ export async function settingsView(view, _a, ctx) {
   const render = () => {
     const theme = store.getPref('theme') || 'system';
     const goal = store.getPref('goal') || 20;
+    const haptics = store.getPref('haptics') !== false;
     const p = store.getProfile() || {};
     const examId = store.getPref('exam');
     const ex = ix && ix.exams.find((e) => e.id === examId);
@@ -56,13 +57,21 @@ export async function settingsView(view, _a, ctx) {
           <h2 id="h-goal" class="h-card">Daily goal</h2>
           <p class="muted small">Questions to answer each day. Your home screen ring tracks it.</p>
           <div class="seg wrapx mt-s" role="radiogroup" aria-label="Daily goal">
-            ${GOALS.map((g) => html`<button type="button" role="radio" class="seg-b ${goal === g ? 'on' : ''}" aria-checked="${goal === g}" data-goal="${g}">${g}</button>`)}
+            ${GOALS.map((g) => html`<button type="button" role="radio" class="seg-b ${goal === g ? 'on' : ''}" aria-checked="${String(goal === g)}" data-goal="${g}">${g}</button>`)}
           </div>
         </section>
         <section class="card form" aria-labelledby="h-app">
           <h2 id="h-app" class="h-card">Appearance</h2>
           <div class="seg" role="radiogroup" aria-label="Theme">
-            ${[['system', 'monitor', 'System'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']].map(([v, ic, l]) => html`<button type="button" role="radio" class="seg-b ${theme === v ? 'on' : ''}" aria-checked="${theme === v}" data-theme="${v}">${icon(ic)}<span>${l}</span></button>`)}
+            ${[['system', 'monitor', 'System'], ['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']].map(([v, ic, l]) => html`<button type="button" role="radio" class="seg-b ${theme === v ? 'on' : ''}" aria-checked="${String(theme === v)}" data-theme="${v}">${icon(ic)}<span>${l}</span></button>`)}
+          </div>
+          <div class="set-row mt">
+            <span class="sr-t"><b id="l-hap">Vibrate on answer</b><small>A short buzz when you answer, on phones that support it.</small></span>
+            <button type="button" class="toggle ${haptics ? 'on' : ''}" role="switch" aria-checked="${String(haptics)}" aria-labelledby="l-hap" data-haptics><span class="tg-dot" aria-hidden="true"></span>${haptics ? 'On' : 'Off'}</button>
+          </div>
+          <div class="set-row only-d">
+            <span class="sr-t"><b>Keyboard shortcuts</b><small>Answer, move and mark questions from the keyboard.</small></span>
+            <button type="button" class="btn ghost sm" data-keys>${icon('keyboard')}<span>View</span></button>
           </div>
         </section>
       </div>
@@ -121,6 +130,9 @@ export async function settingsView(view, _a, ctx) {
     if (ed) ed.onclick = () => { editing = true; render(); const f = $('[data-pform] input', view); if (f) f.focus(); };
     $$('[data-goal]', view).forEach((b) => (b.onclick = () => { store.setPref('goal', +b.dataset.goal); render(); }));
     $$('[data-theme]', view).forEach((b) => (b.onclick = () => { store.setPref('theme', b.dataset.theme); applyTheme(); render(); }));
+    $('[data-haptics]', view).onclick = () => { store.setPref('haptics', !haptics); render(); if (!haptics) haptic('ok'); };
+    const kb = $('[data-keys]', view);
+    if (kb) kb.onclick = () => shortcutsDialog([...SHORTCUTS.practice, ...SHORTCUTS.runner]);
     $$('[data-unrep]', view).forEach((b) => (b.onclick = () => { store.removeReport(b.dataset.unrep); render(); }));
     $('[data-export]', view).onclick = () => { downloadJSON(); toast('Progress exported'); };
     $('[data-export-csv]', view).onclick = () => { if (ix) { downloadCSV(ix); toast('Chapter report downloaded'); } };

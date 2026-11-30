@@ -3,7 +3,7 @@ import * as data from '../data.js';
 import * as store from '../store.js';
 import { go } from '../nav.js';
 import { html, raw, icon, $, $$, num, pct, fmtDur, fmtSecShort, fmtDateTime, plural, confirmDialog, onSwipe } from '../ui.js';
-import { topbar, loading } from './common.js';
+import { topbar, loading, notFound } from './common.js';
 import { marksFor } from '../grade.js';
 import { questionHTML, metaLine } from '../qview.js';
 import { donut, hbars, vbars } from '../charts.js';
@@ -24,7 +24,7 @@ function ownPercentile(t) {
 export async function resultView(view, [id], ctx) {
   const t = store.getTest(id);
   if (!t) {
-    view.innerHTML = html`<div class="page">${topbar('Result', { back: '#/tests' })}<div class="empty"><p>This test result was not found.</p><a class="btn primary" href="#/tests">Go to tests</a></div></div>`.s;
+    notFound(view, { title: 'Result not found', body: 'This test result is not saved on this device. It may have been deleted, or the link came from another phone or browser.', back: '#/tests' });
     return;
   }
   const ix = await data.index().catch(() => null);
@@ -71,7 +71,7 @@ export async function resultView(view, [id], ctx) {
 
     <section class="rank-band" aria-label="Summary">
       <div class="rb"><span class="rb-ic">${icon('trend')}</span><span class="rb-t"><b>${perc ? perc.p + '%' : '—'}</b><small>${perc ? `percentile vs your ${perc.n} other ${ex ? ex.name : ''} test${perc.n === 1 ? '' : 's'}` : 'percentile appears after your next test'}</small></span></div>
-      <div class="rb"><span class="rb-ic">${icon('target')}</span><span class="rb-t"><b>${accuracy}%</b><small>accuracy (${t.correct} of ${t.attempted} attempted)</small></span></div>
+      <div class="rb"><span class="rb-ic">${icon('target')}</span><span class="rb-t"><b data-cu>${accuracy}%</b><small>accuracy (${t.correct} of ${t.attempted} attempted)</small></span></div>
       <div class="rb"><span class="rb-ic">${icon('checkCircle')}</span><span class="rb-t"><b>${t.attempted}/${total}</b><small>attempted</small></span></div>
       <div class="rb"><span class="rb-ic">${icon('clock')}</span><span class="rb-t"><b>${fmtDur(t.timeTaken)}</b><small>of ${t.cfg.minutes} min used</small></span></div>
     </section>
@@ -127,7 +127,7 @@ export async function resultView(view, [id], ctx) {
 
     <section class="block"><h2 class="h-sec">Solutions</h2>
       <div class="chips scroll-x" role="radiogroup" aria-label="Show">
-        ${[['all', 'All', total], ['c', 'Correct', t.correct], ['w', 'Incorrect', t.wrong + t.partial], ['u', 'Not answered', t.skipped], ['m', 'Marked', Object.keys(t.marked || {}).length]].map(([v, l, n], k) => html`<button type="button" role="radio" class="chip ${k === 0 ? 'on' : ''}" aria-checked="${k === 0}" data-rf="${v}">${l}<small>${n}</small></button>`)}
+        ${[['all', 'All', total], ['c', 'Correct', t.correct], ['w', 'Incorrect', t.wrong + t.partial], ['u', 'Not answered', t.skipped], ['m', 'Marked', Object.keys(t.marked || {}).length]].map(([v, l, n], k) => html`<button type="button" role="radio" class="chip ${k === 0 ? 'on' : ''}" aria-checked="${String(k === 0)}" data-rf="${v}">${l}<small>${n}</small></button>`)}
       </div>
       <div class="card"><div class="pal-grid review">${t.qs.map((r, i) => html`<a class="pq r-${t.verdicts[i] || 'u'}" data-v="${t.verdicts[i] || 'u'}" data-m="${t.marked[i] ? 1 : 0}" href="#/review/${t.id}/${i}" aria-label="Question ${i + 1}: ${VLABEL[t.verdicts[i] || 'u'].toLowerCase()}">${i + 1}</a>`)}</div></div>
       <div class="row gap wrap mt">
@@ -159,9 +159,9 @@ export async function resultView(view, [id], ctx) {
 // ---------------------------------------------------------------------------------- review
 export async function reviewView(view, [id, idx], ctx) {
   const t = store.getTest(id);
-  if (!t) { go('tests', true); return; }
+  if (!t) { notFound(view, { title: 'Solution not found', body: 'This test result is not saved on this device, so its solutions cannot be shown.', back: '#/tests' }); return; }
   const i = Math.max(0, Math.min(t.qs.length - 1, +idx || 0));
-  view.innerHTML = html`<div class="page">${topbar('Solutions', { back: '#/result/' + id })}${loading()}</div>`.s;
+  view.innerHTML = html`<div class="page qpage">${topbar('Solutions', { back: '#/result/' + id })}${loading('Loading solution', 'question')}</div>`.s;
   const [q] = await data.questionsByRef([t.qs[i]]);
   if (!ctx.isCurrent()) return;
   const r = t.qs[i];
@@ -172,9 +172,9 @@ export async function reviewView(view, [id, idx], ctx) {
   const m = q ? marksFor(q, a, t.scheme) : 0;
   const link = (k, cls, inner) => (k < 0 || k >= total
     ? html`<span class="btn ${cls} disabled" aria-disabled="true">${inner}</span>`
-    : html`<a class="btn ${cls}" href="#/review/${id}/${k}">${inner}</a>`);
+    : html`<a class="btn ${cls}" href="#/review/${id}/${k}" data-replace>${inner}</a>`);
   view.innerHTML = html`<div class="page qpage">
-    ${topbar(`Question ${i + 1} of ${total}`, { back: '#/result/' + id, sub: `${r.sn} · ${r.cn}` })}
+    ${topbar(`Question ${i + 1} of ${total}`, { back: '#/result/' + id, crumbs: [['Result', '#/result/' + id], [r.sn, null]], sub: r.cn })}
     <div class="qprog" aria-hidden="true"><span style="width:${(((i + 1) / total) * 100).toFixed(1)}%"></span></div>
     <article class="card qcard" data-q>
       ${q ? html`${metaLine(q)}
@@ -188,7 +188,7 @@ export async function reviewView(view, [id, idx], ctx) {
     </article>
     <nav class="qnav" aria-label="Question navigation">
       ${link(i - 1, 'ghost', html`${icon('left')}<span>Previous</span>`)}
-      <a class="btn ghost" href="#/result/${id}" aria-label="All questions">${icon('grid')}<span class="only-d">All questions</span></a>
+      <a class="btn ghost" href="#/result/${id}" data-back="#/result/${id}" aria-label="All questions">${icon('grid')}<span class="only-d">All questions</span></a>
       ${link(i + 1, 'primary', html`<span>Next</span>${icon('right')}`)}
     </nav>
   </div>`.s;

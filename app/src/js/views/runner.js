@@ -2,7 +2,7 @@
 import * as data from '../data.js';
 import * as store from '../store.js';
 import { go } from '../nav.js';
-import { html, raw, icon, $, $$, fmtDur, plural, toast, dialog, confirmDialog, fitMath, onSwipe, initials } from '../ui.js';
+import { html, raw, icon, $, $$, fmtDur, plural, toast, dialog, confirmDialog, fitMath, onSwipe, initials, slideIn, haptic, shortcutsDialog, SHORTCUTS } from '../ui.js';
 import { loading } from './common.js';
 import { verdict, marksFor, maxMarks, normalizeAnswer, isGradable } from '../grade.js';
 import { questionHTML, bindQuestion } from '../qview.js';
@@ -13,13 +13,16 @@ import { kindOf, kindLabel } from '../kinds.js';
 // =====================================================================================
 export async function runnerView(view, _args, ctx) {
   let t = store.getActiveTest();
-  if (!t) { go('tests', true); return; }
+  if (!t) {
+    view.innerHTML = html`<div class="page"><div class="empty">${icon('timer')}<h1>No test in progress</h1><p>Pick a test to start one. Finished tests are under Analytics and on each test card.</p><div class="row gap wrap center-row"><a class="btn primary" href="#/tests">Go to tests</a><a class="btn ghost" href="#/">Home</a></div></div></div>`.s;
+    return;
+  }
   document.body.classList.add('focus');
   let tick = null;
   let lastTick = Date.now();
   let saveCounter = 0;
   let submitted = false;
-  view.innerHTML = html`<div class="page">${loading('Preparing your test')}<p class="muted small center" data-prog></p></div>`.s;
+  view.innerHTML = html`<div class="page">${loading('Preparing your test', 'question')}<p class="muted small center" data-prog></p></div>`.s;
   const qs = await data.questionsByRef(t.qs, (d, n) => {
     const el = $('[data-prog]', view);
     if (el) el.textContent = `${d} of ${n} files`;
@@ -43,6 +46,7 @@ export async function runnerView(view, _args, ctx) {
   const prof = store.getProfile();
   view.innerHTML = html`<div class="runner">
     <header class="run-top">
+      <button type="button" class="iconbtn" data-exit aria-label="Leave test">${icon('x')}</button>
       <img class="run-logo only-d" src="icons/mark-96.png" alt="" width="32" height="32">
       <div class="run-title"><b>${t.title}</b><small>${plural(total, 'question')} · ${t.cfg.minutes} min</small></div>
       <div class="timer" role="timer" aria-live="off"><span class="timer-l">Time left</span><span data-timer>--:--</span></div>
@@ -55,12 +59,13 @@ export async function runnerView(view, _args, ctx) {
       <aside class="run-pal only-d" aria-label="Question palette">
         <div class="rp-user"><span class="avatar sm" aria-hidden="true">${initials(prof && prof.name)}</span><span><b>${prof && prof.name ? prof.name : 'Student'}</b><small>${prof && prof.roll ? 'Roll ' + prof.roll : 'Nucleus Classes'}</small></span></div>
         <div data-pal-d></div>
+        <p class="rp-keys"><button type="button" class="linkbtn" data-keys>${icon('keyboard')}<span>Keyboard shortcuts</span><kbd>?</kbd></button></p>
       </aside>
     </div>
     <footer class="run-foot">
       <div class="rf-in">
         <button type="button" class="btn ghost" data-mark aria-label="Mark for review and go to next">${icon('flag')}<span>Mark for review<span class="only-d"> &amp; next</span></span></button>
-        <button type="button" class="btn ghost" data-clear aria-label="Clear response">${icon('x')}<span>Clear<span class="only-d"> response</span></span></button>
+        <button type="button" class="btn ghost" data-clear aria-label="Clear response">${icon('eraser')}<span>Clear<span class="only-d"> response</span></span></button>
         <span class="sp"></span>
         <button type="button" class="btn ghost" data-prev aria-label="Previous question">${icon('left')}<span class="only-d">Previous</span></button>
         <button type="button" class="btn primary" data-next><span>Save &amp; next</span>${icon('right')}</button>
@@ -144,14 +149,17 @@ export async function runnerView(view, _args, ctx) {
 
   function goTo(i) {
     if (i < 0 || i >= total) return;
+    const dir = i > t.cur ? 'next' : i < t.cur ? 'prev' : null;
     t.cur = i;
     renderQ();
+    if (dir) slideIn(qEl, dir);
     qEl.scrollIntoView({ block: 'start' });
     window.scrollTo(0, 0);
   }
 
   bindQuestion(qEl, curQ, {
     select(letter) {
+      haptic('tap');
       t.ans[t.cur] = t.ans[t.cur] === letter ? null : letter;
       if (t.ans[t.cur] == null) delete t.ans[t.cur];
       renderQ();
@@ -178,8 +186,17 @@ export async function runnerView(view, _args, ctx) {
     if (t.marked[t.cur] && t.cur < total - 1) goTo(t.cur + 1);
     else renderQ();
   };
-  $('[data-clear]', view).onclick = () => { delete t.ans[t.cur]; renderQ(); };
+  $('[data-clear]', view).onclick = () => {
+    const i = t.cur, prev = t.ans[i];
+    if (prev == null || prev === '') return;
+    delete t.ans[i];
+    renderQ();
+    toast(`Answer cleared for Q${i + 1}`, { action: { label: 'Undo', fn: () => { if (submitted) return; t.ans[i] = prev; if (t.cur === i) renderQ(); else { renderPalette(); persist(); } } } });
+  };
   $('[data-submit]', view).onclick = () => confirmSubmit();
+  const kb = $('[data-keys]', view);
+  if (kb) kb.onclick = () => shortcutsDialog(SHORTCUTS.runner);
+  $('[data-exit]', view).onclick = () => { leaveDialog().then((ok) => { if (ok) { leaving = true; ctx.setGuard(null); go('tests'); } }); };
   view.addEventListener('click', (e) => {
     const j = e.target.closest('[data-jump]');
     if (j) goTo(+j.dataset.jump);
@@ -199,13 +216,28 @@ export async function runnerView(view, _args, ctx) {
   onSwipe(qEl, { left: () => goTo(t.cur + 1), right: () => goTo(t.cur - 1) });
 
   const onKey = (e) => {
-    if (e.target.closest('input, textarea, select, dialog')) return;
-    if (e.key === 'ArrowRight') goTo(t.cur + 1);
-    else if (e.key === 'ArrowLeft') goTo(t.cur - 1);
+    if (submitted || e.target.closest('input, textarea, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    if (k === 'ArrowRight') goTo(t.cur + 1);
+    else if (k === 'ArrowLeft') goTo(t.cur - 1);
+    else if (k === 'M') $('[data-mark]', view).click();
+    else if (/^[A-D1-4]$/.test(k)) {
+      const L = /[1-4]/.test(k) ? 'ABCD'[+k - 1] : k;
+      const btn = $(`[data-opt="${L}"]`, qEl);
+      if (btn) { e.preventDefault(); btn.click(); }
+    }
   };
   addEventListener('keydown', onKey);
+  document.body.dataset.keys = 'runner';
+  // Leaving the runner (browser back, a link) asks first. The timer keeps running either way.
+  let leaving = false;
+  function leaveDialog() {
+    return confirmDialog('Leave this test?', html`<p>Your answers are saved and the timer keeps running. You can resume from Home or Tests before time runs out.</p>`, 'Leave test', false, { cancelLabel: 'Stay in test', key: 'leave-test' });
+  }
+  ctx.setGuard(async () => (submitted || leaving ? true : leaveDialog()));
 
   async function confirmSubmit() {
+    if (submitted) return;
     let ans = 0, marked = 0;
     for (let i = 0; i < total; i++) {
       if (t.ans[i] != null && t.ans[i] !== '') ans++;
@@ -216,7 +248,7 @@ export async function runnerView(view, _args, ctx) {
       <li><span>Not answered</span><b>${total - ans}</b></li>
       <li><span>Marked for review</span><b>${marked}</b></li>
       <li><span>Time left</span><b>${fmtDur((t.endsAt - Date.now()) / 1000)}</b></li>
-    </ul><p class="muted small">You cannot change answers after submitting.</p>`, 'Submit', false);
+    </ul><p class="muted small">You cannot change answers after submitting.</p>`, 'Submit', false, { key: 'submit-test' });
     if (ok) submit(false);
   }
 
@@ -227,6 +259,7 @@ export async function runnerView(view, _args, ctx) {
     if (el) {
       el.textContent = fmtDur(left);
       el.parentElement.classList.toggle('low', left <= 300);
+      el.parentElement.classList.toggle('crit', left <= 60);
       el.setAttribute('aria-label', `Time left ${fmtDur(left)}`);
     }
     if (document.visibilityState === 'visible') {
@@ -253,6 +286,7 @@ export async function runnerView(view, _args, ctx) {
     store.addTestResult(res);
     store.clearActiveTest();
     await store.flush();
+    ctx.setGuard(null);
     if (auto) toast(onLoad ? 'Time ran out while you were away. Your test was submitted.' : 'Time is up. Your test was submitted.');
     go('result/' + res.id, true);
   }
@@ -265,6 +299,7 @@ export async function runnerView(view, _args, ctx) {
   ctx.setCleanup(() => {
     clearInterval(tick);
     removeEventListener('keydown', onKey);
+    delete document.body.dataset.keys;
     document.removeEventListener('visibilitychange', onVis);
     if (!submitted) persist(true);
   });

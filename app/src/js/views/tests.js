@@ -2,7 +2,7 @@
 import * as data from '../data.js';
 import * as store from '../store.js';
 import { go } from '../nav.js';
-import { html, icon, $, $$, num, pct, fmtDur, fmtDate, plural } from '../ui.js';
+import { html, icon, $, $$, num, pct, fmtDur, fmtDate, plural, toast } from '../ui.js';
 import { topbar, examPicker, currentExam, loading } from './common.js';
 import { SCHEMES } from '../grade.js';
 import { seriesFor, findSpec, KIND_NAME } from '../series.js';
@@ -74,7 +74,7 @@ export async function testsView(view, _args, ctx) {
         <div class="tgrid">${s.tests.map((t) => testCard(t, done.get(t.id), { compact: true }))}</div></section>`)}`;
     } else if (tab === 'chapters') {
       const grp = S.chapters.find((s) => s.id === chSubj);
-      body = html`${S.chapters.length > 1 ? html`<div class="seg tabs scroll-x" role="tablist" aria-label="Subject">${S.chapters.map((s) => html`<button type="button" role="tab" class="tab ${s.id === chSubj ? 'on' : ''}" aria-selected="${s.id === chSubj}" data-chs="${s.id}">${s.name}<small>${s.tests.length}</small></button>`)}</div>` : ''}
+      body = html`${S.chapters.length > 1 ? html`<div class="seg tabs scroll-x" role="tablist" aria-label="Subject">${S.chapters.map((s) => html`<button type="button" role="tab" class="tab ${s.id === chSubj ? 'on' : ''}" aria-selected="${String(s.id === chSubj)}" data-chs="${s.id}">${s.name}<small>${s.tests.length}</small></button>`)}</div>` : ''}
         <p class="sec-note">Up to 20 questions from one chapter. Chapters with fewer than 10 verified questions are left out.</p>
         <div class="tgrid">${grp ? grp.tests.map((t) => testCard(t, done.get(t.id), { compact: true })) : ''}</div>`;
     } else if (tab === 'years') {
@@ -104,7 +104,7 @@ export async function testsView(view, _args, ctx) {
         <div><b>${SCHEMES[ex.id].label.split(',')[0]}</b><span>marking</span></div>
       </div>
       <div class="seg pills scroll-x" role="tablist" aria-label="Test type">
-        ${TABS.filter(([k]) => counts[k]).map(([k, l]) => html`<button type="button" role="tab" class="pill ${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-tab-t="${k}">${l}<small>${counts[k]}</small></button>`)}
+        ${TABS.filter(([k]) => counts[k]).map(([k, l]) => html`<button type="button" role="tab" class="pill ${tab === k ? 'on' : ''}" aria-selected="${String(tab === k)}" data-tab-t="${k}">${l}<small>${counts[k]}</small></button>`)}
       </div>
       <div class="tbody">${body}</div>
       <a class="card cta mt" href="#/custom-test?exam=${ex.id}">
@@ -185,15 +185,28 @@ export async function instructionsView(view, _a, ctx) {
     </div>
     <div class="instr-go card">
       <label class="check"><input type="checkbox" data-agree><span>I have read the instructions and I am ready to begin.</span></label>
-      <button type="button" class="btn primary lg" data-begin disabled>${icon('play')}<span>Start test</span></button>
+      <button type="button" class="btn primary lg" data-begin>${icon('play')}<span>Start test</span></button>
     </div>
   </div>`.s;
   const agree = $('[data-agree]', view), begin = $('[data-begin]', view);
-  agree.onchange = () => { begin.disabled = !agree.checked; };
+  const box = agree.closest('.check');
+  agree.onchange = () => { box.classList.remove('need'); };
   begin.onclick = async () => {
+    if (!agree.checked) {
+      box.classList.add('need');
+      agree.focus();
+      toast('Tick the box to confirm you have read the instructions.');
+      return;
+    }
     begin.disabled = true;
-    const ok = await createActiveTest(ex, t.rows, { title: t.title, minutes: t.minutes, cfg: { preset: t.kind, series: t.id } });
-    if (!ok) begin.disabled = !agree.checked;
+    try {
+      const ok = await createActiveTest(ex, t.rows, { title: t.title, minutes: t.minutes, cfg: { preset: t.kind, series: t.id } });
+      if (!ok) begin.disabled = false;
+    } catch (e) {
+      console.error(e);
+      begin.disabled = false;
+      toast('This test could not start. Close and reopen the app, then try again.');
+    }
   };
 }
 

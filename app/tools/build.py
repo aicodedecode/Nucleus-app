@@ -1,3 +1,4 @@
+import re
 #!/usr/bin/env python3
 """Build the deployable static site into work/dist and zip it to work/dist.zip.
 
@@ -74,6 +75,12 @@ def main():
         fp = os.path.join(DIST, p) if p != './' else os.path.join(DIST, 'index.html')
         h.update(open(fp, 'rb').read())
     build = h.hexdigest()[:10]
+    # version the app shell URLs so a stale cache can never pair old code with new data
+    ip = os.path.join(DIST, 'index.html'); ih = open(ip).read()
+    ih = re.sub(r'(href="css/app\.css)(\?v=[0-9a-f]+)?"', r'\1?v=' + build + '"', ih)
+    ih = re.sub(r'(src="js/app\.js)(\?v=[0-9a-f]+)?"', r'\1?v=' + build + '"', ih)
+    open(ip, 'w').write(ih)
+    pre = [('js/app.js?v=' + build) if x == 'js/app.js' else ('css/app.css?v=' + build) if x == 'css/app.css' else x for x in pre]
     sw = open(os.path.join(SRC, 'sw.js')).read()
     sw = sw.replace("'__BUILD__'", json.dumps(build)).replace("'__DATA__'", json.dumps(data_version))
     sw = sw.replace('__PRECACHE__', json.dumps(pre))
